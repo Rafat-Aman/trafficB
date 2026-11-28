@@ -1,0 +1,32 @@
+{
+ "created": "2026-11-27T15:13:16+06:00",
+ "min_width_px": 60,
+ "max_width_px": 400,
+ "rule": "split by road; test = smallest incoming road, val = smallest outgoing road, train = the rest (by labelable plates: width within the limits, track not mixing two vehicles); never changes once labelling has started",
+ "videos": {
+  "v1": {
+   "file": "20261116_141252.mp4",
+   "direction": "incoming",
+   "plates": 675,
+   "split": "test"
+  },
+  "v2": {
+   "file": "20261116_143408.mp4",
+   "direction": "outgoing",
+   "plates": 1152,
+   "split": "val"
+  },
+  "20261106_103754": {
+   "file": "20261106_103754.mp4",
+   "direction": "outgoing",
+   "plates": 1535,
+   "split": "train"
+  },
+  "20261106_111532": {
+   "file": "20261106_111532.mp4",
+   "direction": "incoming",
+   "plates": 1189,
+   "split": "train"
+  }
+ }
+}
