@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en" data-i18n-title="pv.title"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy · Dhaka Traffic Surveillance</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<script src="/static/i18n.js"></script>
+<style>
+  .doc { max-width: 720px; margin: 0 auto; padding: 20px 20px 48px; line-height: 1.6; }
+  .doc h1 { font-size: 24px; margin: 0 0 4px; }
+  .doc h2 { font-size: 16px; margin: 26px 0 6px; }
+  .doc p, .doc li { color: var(--text-secondary); font-size: 14px; }
+  html[lang="bn"] .doc p, html[lang="bn"] .doc li { font-size: 15px; line-height: 1.75; }
+  .doc ul { padding-left: 20px; }
+  .doc .muted { color: var(--text-muted); font-size: 13px; }
+  .doc-bar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+</style></head>
+<body><main class="doc">
+  <div class="doc-bar"><div data-lang-switch></div></div>
+  <h1 data-i18n="pv.h1">Privacy notice</h1>
+  <p class="muted" data-i18n="pv.updated">Dhaka Traffic Surveillance · trafficbd.me · last updated 9 November 2026</p>
+
+  <p data-i18n="pv.intro">This site is a final-year student project (NSU CSE499, Group 05) that demonstrates automatic detection of
+    traffic violations in Dhaka. It is a demonstration, not a government service: citations shown here have no
+    legal effect, and payments use a test gateway.</p>
+
+  <h2 data-i18n="pv.h.google">If you sign in with Google</h2>
+  <p data-i18n="pv.google">We receive, and keep, only three things from Google: your name, your email address, and Google's account
+    identifier for you. We use them to sign you in and to show you cases recorded against vehicles linked to your
+    account. We never see your Google password, and we do not ask Google for access to your mail, contacts, files
+    or anything else.</p>
+
+  <h2 data-i18n="pv.h.else">What else we store</h2>
+  <ul>
+    <li data-i18n="pv.else1">Number plates you add to your account, and whether the traffic authority has verified them.</li>
+    <li data-i18n="pv.else2">When you signed in, and from which network address, kept in an audit log so misuse can be traced.</li>
+    <li data-i18n="pv.else3">Camera footage and evidence pictures of recorded violations. Footage on this demonstration site comes from
+      recorded test videos.</li>
+  </ul>
+
+  <h2 data-i18n="pv.h.who">Who can see it</h2>
+  <p data-i18n="pv.who">Only you, and the site's traffic-police and administrator accounts. We do not sell or share your information,
+    show advertising, or use it for anything other than running this site.</p>
+
+  <h2 data-i18n="pv.h.long">How long we keep it</h2>
+  <p data-i18n="pv.long">Until the project ends or you ask us to delete your account, whichever comes first.</p>
+
+  <h2 data-i18n="pv.h.delete">Deleting your account</h2>
+  <p><span data-i18n="pv.del1">Contact</span> <span id="pv-contact">{{contact}}</span><span data-i18n="pv.del2">from the email address you signed in with, and we will delete your account and the plates
+    linked to it. You can also remove this site's access at any time from your Google account's security settings
+    (Third-party apps &amp; services).</span></p>
+
+  <p class="muted"><a href="/login" data-i18n="pv.back">Back to sign in</a></p>
+</main>
+<script>
+  // The server puts an email link here, or the words "the project team" when no contact is set; those words follow
+  // the language switch, an address never changes.
+  (() => {
+    const box = document.getElementById("pv-contact");
+    const fix = () => {
+      if (!box.querySelector("a")) box.textContent = I18N.t("pv.team");
+      // English reads "Contact <who> from the email…": a space after the name. Bangla joins "-এর" straight onto it.
+      box.style.marginRight = I18N.lang() === "en" ? "0.25em" : "0";
+    };
+    fix();
+    I18N.onChange(fix);
+  })();
+</script></body></html>

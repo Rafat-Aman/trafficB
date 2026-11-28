@@ -3,9 +3,11 @@
 import asyncio
 import atexit
 import csv
+import hashlib
 from html import escape
 import io
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -20,6 +22,7 @@ from typing import Optional
 import cv2
 import numpy as np
 from fastapi import Cookie, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, RedirectResponse,
                                Response, StreamingResponse)
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +33,7 @@ from violations.engine import RULES, ViolationEngine
 from violations.zones import (AREA_TYPES, DEFAULT_SPEED_LIMITS, DIRECTIONS, ROAD_CATEGORIES, RoadZone,
                               camera_config_from_dict)
 
+from . import access_policy
 from . import api_map
 from . import api_optimize
 from . import api_payments
@@ -39,6 +43,8 @@ from . import api_vehicles
 from . import auth as auth_mod
 from . import citation as cit
 from . import disputes as disputes_mod
+from . import gpu_jobs
+from . import google_signin
 from . import impact as impact_mod
 from . import registry as registry_mod
 from . import topology
@@ -83,6 +89,10 @@ linker = OnlineLinker(store)
 sites = {}            # site name -> SiteRun
 manager = WorkerManager(store, DATA, notify, linker)
 link_jobs = {}        # "current" -> the running / last LinkJob
+# The GPU analysis service (surveillance/gpu_jobs.py): a poller that sends one uploaded video at a time to Runpod.
+# It reads `store` and `DATA` when it runs, so a test that swaps them is obeyed. Started by lifespan, never at import.
+gpu = gpu_jobs.GpuService(lambda: store, lambda: DATA)
+gpu_jobs.on_change.append(lambda msg: notify(msg))
 
 
 # What an administrator may change from the dashboard (saved in data/vlm_settings.json), with the type of each.
@@ -160,13 +170,17 @@ def media_key():
 async def lifespan(_app):
     loop_ref["loop"] = asyncio.get_running_loop()
     (DATA / "videos").mkdir(parents=True, exist_ok=True)
-    webauth.ensure_admin(store)
+    webauth.ensure_admin(store)                    # not when password sign-in is turned off
+    access_policy.ensure_pinned_accounts(store)    # the accounts the site's access list names
     media_key()
     dispute_checker.resume(store, DATA)     # any open dispute whose model check was lost to a restart
     storage.queue.start()           # ingest queue: runs uploaded videos max_parallel at a time
     pay.mailer.start()              # sends (or files in the outbox) notices and receipts, retrying failures
     vehicles.purge.start()          # daily: passed-vehicle records older than PASSED_RETENTION_DAYS go
+    if gpu_jobs.configured():
+        gpu.start()                 # polls Runpod every 15 s, imports results, removes expired uploads
     yield
+    gpu.stop()
     vehicles.purge.stop()
     pay.mailer.stop()
     storage.queue.stop()
@@ -245,12 +259,16 @@ def camera_view(cam):
 # Paths reachable without a session. Everything else under /api/ needs one: the check below fails shut, so
 # a route added later is protected until someone deliberately lists it here.
 PUBLIC_API = {"/api/login", "/api/login/code", "/api/login/verify", "/api/logout", "/api/me",
+              "/api/login/options", "/api/login/google",
               # SSLCommerz's browser returns and its server-to-server IPN carry no session. They never trust
               # their parameters: a payment counts only after SSLCommerz's validation API confirms it.
               "/api/payments/sslcommerz/success", "/api/payments/sslcommerz/fail",
               "/api/payments/sslcommerz/cancel", "/api/payments/sslcommerz/ipn"}
 # What a driver may reach. Their portal is a different surface from the operator dashboard, not a filtered
 # view of it, so the two never share an endpoint.
+# The worker routes of the GPU service. A Runpod worker has no session: each link carries an HMAC signature that the
+# route itself checks (gpu_jobs.check_link), so the session check is skipped for exactly these shapes and no others.
+GPU_SIGNED = re.compile(r"^/api/gpu/(bundle/[0-9a-f]{64}\.tar|jobs/[0-9a-f]{32}/(video|results))$")
 DRIVER_API = {"/api/me", "/api/logout", "/api/portal/violations", "/api/portal/vehicles",
               "/api/portal/violation", "/api/portal/citations"}
 
@@ -261,7 +279,7 @@ async def guard(request: Request, call_next):
     # in their own dependency, and /m/* is open on purpose - its credential is the signature in the URL, and a
     # driver's <img> and <video> tags could not send anything else.
     path = request.url.path
-    if not path.startswith("/api/") or path in PUBLIC_API:
+    if not path.startswith("/api/") or path in PUBLIC_API or GPU_SIGNED.match(path):
         return await call_next(request)
     user = sessions.resolve(request.cookies.get(auth_mod.SESSION_COOKIE))
     if user is None:
@@ -288,6 +306,12 @@ class CodeVerify(BaseModel):
     code: str
 
 
+def _method_on(name):
+    """Refuse (403) a sign-in route whose method LOGIN_METHODS has turned off."""
+    if not access_policy.method_on(name):
+        raise HTTPException(403, access_policy.METHOD_OFF)
+
+
 def _limited(ok_wait, what):
     ok, wait = ok_wait
     if not ok:
@@ -297,6 +321,7 @@ def _limited(ok_wait, what):
 @app.post("/api/login")
 def staff_login(body: StaffLogin, request: Request, response: Response):
     """Traffic controllers and administrators."""
+    _method_on("password")
     address = webauth.client_address(request)
     _limited(auth_mod.by_address.check(address), "attempts from this address")
     _limited(auth_mod.login_attempts.check(body.username.strip().lower()), "sign-in attempts")
@@ -321,6 +346,7 @@ def request_code(body: CodeRequest, request: Request):
     The reply is identical whether or not the licence is known. A licence number is printed on a card and
     handed over routinely, so telling a caller "no such licence" turns this endpoint into a way of testing
     whether a person holds one."""
+    _method_on("otp")
     address = webauth.client_address(request)
     _limited(auth_mod.by_address.check(address), "attempts from this address")
     licence = auth_mod.normalise_licence(body.licence_no)
@@ -349,6 +375,7 @@ def request_code(body: CodeRequest, request: Request):
 @app.post("/api/login/verify")
 def verify_code(body: CodeVerify, request: Request, response: Response):
     """Step two for a driver: exchange the code for a session."""
+    _method_on("otp")
     address = webauth.client_address(request)
     _limited(auth_mod.by_address.check(address), "attempts from this address")
     licence = auth_mod.normalise_licence(body.licence_no)
@@ -369,6 +396,82 @@ def verify_code(body: CodeVerify, request: Request, response: Response):
     sessions.start(response, user, address)
     store.audit({"user_id": user["id"], "name": user["name"], "licence_no": user["licence_no"],
                  "role": user["role"]}, "login.ok", "user", user["id"], "", address)
+    return {"id": user["id"], "role": user["role"], "name": user["name"]}
+
+
+class GoogleCredential(BaseModel):
+    credential: str
+
+
+@app.get("/api/login/options")
+def login_options():
+    """What the sign-in page may offer. The client id is public by design: Google's button needs it in the page.
+    `methods` are the sign-in methods turned on (LOGIN_METHODS); `invite_only` says an access list is in force."""
+    return {"google_client_id": google_signin.client_id(), "methods": sorted(access_policy.login_methods()),
+            "invite_only": not access_policy.is_open()}
+
+
+def _google_account(claims, address):
+    """The user a verified Google identity signs in as, linking or creating one if needed (see google_signin).
+    An address the site's access list pins to a role always has that role (access_policy.sync_role)."""
+    user = _google_user(claims, address)
+    return access_policy.sync_role(store, user, address) if user and user["active"] else user
+
+
+def _google_user(claims, address):
+    user = store.user_by_google(claims["sub"])
+    if user:
+        if user["email"] != claims["email"] and not store.user_by_email(claims["email"]):
+            store.update_user(user["id"], email=claims["email"])      # they changed their Google address
+        return store.user(user["id"])
+    user = store.user_by_email(claims["email"])
+    if user:
+        if not user["active"]:
+            return user                 # refused by the caller; a disabled account is not linked either
+        if user["google_sub"]:
+            # The email was given to this account, but a different Google identity already claimed it (the
+            # address was recycled, say). Linking the new one silently would hand the account to a stranger.
+            raise HTTPException(409, "This email is linked to a different Google account. "
+                                     "Ask the administrator to re-link it.")
+        store.update_user(user["id"], google_sub=claims["sub"])
+        store.audit(None, "user.google.link", "user", user["id"], user["role"], address)
+        return store.user(user["id"])
+    name = claims["name"] or claims["email"].split("@")[0]
+    try:
+        role = access_policy.pinned_role(claims["email"]) or DRIVER
+        uid = store.add_user(role, name, email=claims["email"], google_sub=claims["sub"])
+    except sqlite3.IntegrityError:   # the same person signing in twice at once: the other request won
+        return store.user_by_google(claims["sub"]) or store.user_by_email(claims["email"])
+    store.audit(None, "user.create", "user", uid, f"{role}, signed up with Google", address)
+    return store.user(uid)
+
+
+@app.post("/api/login/google")
+def google_login(body: GoogleCredential, request: Request, response: Response):
+    """Any Google account the site's access list lets in (anyone, until a list is set). The token is verified here,
+    never trusted from the page."""
+    _method_on("google")
+    address = webauth.client_address(request)
+    _limited(auth_mod.by_address.check(address), "attempts from this address")
+    audience = google_signin.client_id()
+    if not audience:
+        raise HTTPException(404, "Google sign-in is not set up on this server")
+    try:
+        claims = google_signin.verify(body.credential, audience)
+    except google_signin.GoogleSignInError as e:
+        store.audit(None, "login.google.fail", "user", "", str(e)[:120], address)
+        raise HTTPException(401, str(e)) from None
+    if not access_policy.may_sign_in(claims["email"]):
+        store.audit(None, "login.refused", "user", "", f"{claims['email']}: not on the site's access list", address)
+        raise HTTPException(403, access_policy.REFUSED)
+    user = _google_account(claims, address)
+    if not user or not user["active"]:
+        store.audit(None, "login.fail", "user", user["id"] if user else "", "disabled account (Google)", address)
+        raise HTTPException(403, "This account has been disabled. Contact the traffic authority.")
+    sessions.start(response, user, address)
+    store.audit({"user_id": user["id"], "name": user["name"], "username": user["username"],
+                 "licence_no": user["licence_no"], "role": user["role"]}, "login.ok", "user", user["id"],
+                "google", address)
     return {"id": user["id"], "role": user["role"], "name": user["name"]}
 
 
@@ -400,6 +503,8 @@ def meta(request: Request):
         "rules": {key: {"code": cls.code, "title": cls.title, "defaults": cls.DEFAULTS} for key, cls in RULES.items()},
         "lan_url": lan_url(request.url.port or 80),
         "advisory_codes": sorted(cit.ADVISORY_CODES),    # detected and reviewable, but never cited
+        "analysis_backend": gpu_jobs.backend(),          # "runpod": uploads go to the GPU service; "local": this machine
+        "gpu_configured": gpu_jobs.configured(),
         "features": {"anpr": all(find_models(MODELS_DIR)), "helmet": find_helmet_model() is not None,
                      "vlm": vlm_mod.backend_status(vlm_settings())["enabled"],
                      "reid": True},
@@ -418,6 +523,20 @@ def lan_url(port=8000):
 
 
 # ---------------------------------------------------------------- cameras
+
+def cpu_analysis_off():
+    """With ANALYSIS_BACKEND=runpod this machine does no video analysis: the routes that would start it answer 410
+    and point at the GPU service."""
+    if gpu_jobs.backend() == "runpod":
+        raise HTTPException(410, "Video analysis now runs on the GPU service. Upload the video with "
+                                 "POST /api/gpu/jobs (the Upload page) instead.")
+
+
+def not_gpu_camera(cam):
+    """A camera made for a GPU upload is analysed there, never here."""
+    if gpu_jobs.is_gpu_camera(cam):
+        raise HTTPException(409, "This camera was analysed on the GPU service; upload the video again to re-run it.")
+
 
 class CameraIn(BaseModel):
     name: str
@@ -455,6 +574,8 @@ def get_camera(cid: int):
 @app.post("/api/cameras")
 def add_camera(body: CameraIn, user=Depends(require(ADMIN))):
     """A live camera (phone / IP / device index) or a video file already on this Mac."""
+    if body.zone_mode == "auto":
+        cpu_analysis_off()                  # learning the zones starts the analysis
     source = body.source.strip()
     if is_live_source(source):
         kind, start, how = "live", None, ""
@@ -478,6 +599,7 @@ def add_camera(body: CameraIn, user=Depends(require(ADMIN))):
 def upload_camera(name: str = Form(...), location: str = Form(""), start_time: str = Form(""),
                   zone_mode: str = Form("manual"), file: UploadFile = File(...),
                   user=Depends(require(ADMIN))):
+    cpu_analysis_off()
     if storage.storage.ingest_paused():
         raise HTTPException(507, "Disk nearly full: uploads are paused until space is freed (see Storage)")
     ext = Path(file.filename or "").suffix.lower()
@@ -508,6 +630,7 @@ def upload_site(name: str = Form(""), location: str = Form(""), zone_mode: str =
     They run one after another rather than together on purpose - the detector already uses every core, and
     two analyses at once would simply halve each other's frame rate - and the batch link runs when the last
     one finishes."""
+    cpu_analysis_off()
     if storage.storage.ingest_paused():
         raise HTTPException(507, "Disk nearly full: uploads are paused until space is freed (see Storage)")
     if len(files) < 1:
@@ -575,10 +698,12 @@ def patch_camera(cid: int, body: CameraPatch, user=Depends(require(ADMIN))):
 
 @app.delete("/api/cameras/{cid}")
 def delete_camera(cid: int, user=Depends(require(ADMIN))):
-    cam_or_404(cid)
+    cam = cam_or_404(cid)
     keep_cited_evidence(cid)
     manager.stop_autozone(cid)
     manager.stop(cid, wait=True)
+    if gpu_jobs.is_gpu_camera(cam):
+        gpu_jobs.forget_camera(store, DATA, cid)     # its upload, run files and copied evidence go with it
     store.delete_camera(cid)
     shutil.rmtree(DATA / "evidence" / f"cam{cid}", ignore_errors=True)
     return {"ok": True}
@@ -586,7 +711,8 @@ def delete_camera(cid: int, user=Depends(require(ADMIN))):
 
 @app.post("/api/cameras/{cid}/start")
 def start_camera(cid: int, start_sec: float = 0.0, user=Depends(require(CONTROLLER))):
-    cam_or_404(cid)
+    cpu_analysis_off()
+    not_gpu_camera(cam_or_404(cid))
     if not store.zones(cid):
         raise HTTPException(400, "Set up the zones first: learn them automatically or draw them in the zone editor")
     try:
@@ -604,7 +730,8 @@ class AutoZoneIn(BaseModel):
 @app.post("/api/cameras/{cid}/auto-zones")
 def start_auto_zones(cid: int, body: AutoZoneIn, user=Depends(require(ADMIN))):
     """Learn the zones from the camera's own traffic (surveillance/autozone.py)."""
-    cam_or_404(cid)
+    cpu_analysis_off()
+    not_gpu_camera(cam_or_404(cid))
     try:
         manager.start_autozone(cid, apply=body.apply, start_after=body.start)
     except RuntimeError as e:
@@ -1257,8 +1384,9 @@ def _driver(request: Request):
 def _my_plate_keys(user):
     """Plates a driver may see, dispute and pay: their verified vehicles plus the owner contacts that carry their
     licence number. Both are set by an administrator (driver accounts are admin-created), and payments use the
-    same function, so what a driver can see and what they can pay never disagree."""
-    return sorted(registry_mod.driver_plate_keys(store, user))
+    same function, so what a driver can see and what they can pay never disagree. A citation the automatic reviewer
+    addressed to this account (a plate nobody registered) makes its plate the driver's to see and dispute too."""
+    return sorted(registry_mod.driver_plate_keys(store, user) | store.recipient_plate_keys(user["user_id"]))
 
 
 def shared_link(path):
@@ -1286,6 +1414,9 @@ def _for_driver(v, dispute=None):
     keep = ("id", "code", "title", "cls", "wall_time", "video_time_s", "zone", "kph", "details",
             "plate_text", "plate_text_en", "camera_location", "status", "vlm")
     out = {k: v.get(k) for k in keep}
+    if isinstance(out.get("vlm"), dict):         # the reviewer's notes to the police are not the driver's to read
+        out["vlm"] = {k: x for k, x in out["vlm"].items()
+                      if k not in ("police_note", "error", "route_reason", "tokens", "latency_s")}
     out["camera"] = v.get("camera_location") or ""
     out.pop("camera_location", None)
     out["snapshot"] = shared_link(v.get("snapshot"))
@@ -1298,6 +1429,7 @@ def _for_driver(v, dispute=None):
     out["citation"] = None if not v.get("citation_no") else {
         "number": v["citation_no"], "status": v.get("citation_status"), "issued_at": v.get("citation_issued_at"),
         "fine_bdt": v.get("citation_fine_bdt"), "fine_text": cit.fine_text(v.get("citation_fine_bdt")),
+        "explanation": v.get("citation_explanation") or "",
         **_dispute_facts({"issued_at": v.get("citation_issued_at") or "", "status": v.get("citation_status")},
                          dispute)}
     return out
@@ -1313,6 +1445,11 @@ def portal_violations(request: Request, limit: int = 50, offset: int = 0):
     u = _driver(request)
     plates = _my_plate_keys(u)
     rows, total = store.violations_for_plates(plates, limit=min(limit, 200), offset=offset)
+    if offset == 0:
+        # Citations addressed to this account whose plate is blank still belong to them (the plate query cannot match).
+        mine, _ = store.violations_for_recipient(u["user_id"], limit=200)
+        extra = [r for r in mine if auth_mod.normalise_plate(r.get("plate_text_en") or "") not in set(plates)]
+        rows, total = rows + extra, total + len(extra)
     found = disputes_mod.disputes_for_citations(store, [r["citation_no"] for r in rows])
     return {"items": [_for_driver(r, found.get(r["citation_no"])) for r in rows], "total": total,
             "vehicles": store.vehicles_of(u["user_id"]),
@@ -1330,7 +1467,8 @@ def portal_violation(vid: int, request: Request):
     # already leaves them out, and a driver who guesses a number must not be able to tell it is there.
     if not v or not v.get("citation_no") or cit.is_advisory(v["code"]):
         raise HTTPException(404, "No such case")
-    if auth_mod.normalise_plate(v.get("plate_text_en") or "") not in plates:
+    if (auth_mod.normalise_plate(v.get("plate_text_en") or "") not in plates
+            and v.get("citation_recipient_id") != u["user_id"]):
         store.audit(u, "portal.denied", "violation", vid, "case is not against a registered vehicle",
                     u.get("address", ""))
         raise HTTPException(404, "No such case")
@@ -1342,7 +1480,8 @@ def _my_citation(no, u):
     that does not exist, so another driver's citation cannot be told apart from none."""
     c = store.citation(no) if cit.NUMBER_RE.match(no or "") else None
     mine = set(_my_plate_keys(u))
-    if not c or disputes_mod.owner_plate_key(c, store.violation(c["violation_id"])) not in mine:
+    addressed = bool(c) and c.get("recipient_user_id") is not None and c["recipient_user_id"] == u["user_id"]
+    if not c or not (addressed or disputes_mod.owner_plate_key(c, store.violation(c["violation_id"])) in mine):
         if c:
             store.audit(u, "portal.denied", "citation", no, "citation is not the driver's", u.get("address", ""))
         raise HTTPException(404, "No such citation")
@@ -1419,6 +1558,20 @@ class UserIn(BaseModel):
     password: Optional[str] = None
     licence_no: Optional[str] = None
     phone: str = ""
+    email: Optional[str] = None      # the Google account that may sign in as this user
+
+
+def _clean_email(raw, uid=None):
+    """'' or a valid lower-case email no other account holds. 400 / 409 otherwise."""
+    email = (raw or "").strip().lower()
+    if not email:
+        return ""
+    if len(email) > 120 or not registry_mod.EMAIL_RE.match(email):
+        raise HTTPException(400, "That email address does not look right")
+    other = store.user_by_email(email)
+    if other and other["id"] != uid:
+        raise HTTPException(409, "Another account already uses that email")
+    return email
 
 
 @app.get("/api/users")
@@ -1430,23 +1583,33 @@ def list_users(role: Optional[str] = None, user=Depends(require(ADMIN))):
 def create_user(body: UserIn, user=Depends(require(ADMIN))):
     if body.role not in auth_mod.ROLES:
         raise HTTPException(400, f"role must be one of {', '.join(auth_mod.ROLES)}")
+    email = _clean_email(body.email)
+    pin = access_policy.explicit_role(email)
+    if pin and pin != body.role:
+        raise HTTPException(409, f"That address is fixed to the {pin} role by the site's access list")
     if body.role == DRIVER:
         licence = auth_mod.normalise_licence(body.licence_no or "")
-        if not licence:
-            raise HTTPException(400, "A driver needs a licence number")
-        if not (body.phone or "").strip():
+        if not licence and not email:
+            raise HTTPException(400, "A driver needs a licence number, or a Google email to sign in with")
+        if licence and not (body.phone or "").strip():
             raise HTTPException(400, "A driver needs a mobile number to receive sign-in codes")
-        if store.user_by_licence(licence):
+        if licence and store.user_by_licence(licence):
             raise HTTPException(409, "That licence number is already registered")
-        uid = store.add_user(DRIVER, body.name, licence_no=licence, phone=body.phone.strip())
+        uid = store.add_user(DRIVER, body.name, licence_no=licence or None, phone=(body.phone or "").strip(),
+                             email=email)
     else:
-        if not body.username or not body.password:
-            raise HTTPException(400, "Staff need a username and a password")
-        if store.user_by_username(body.username.strip()):
+        has_password = bool(body.username and body.password)
+        if not has_password and not email:
+            raise HTTPException(400, "Staff need a username and password, or a Google email to sign in with")
+        if body.username and not body.password:
+            raise HTTPException(400, "Give the username a password too")
+        if has_password and store.user_by_username(body.username.strip()):
             raise HTTPException(409, "That username is taken")
-        uid = store.add_user(body.role, body.name, username=body.username.strip(),
-                             password_hash=auth_mod.hash_secret(body.password))
-    store.audit(user, "user.create", "user", uid, body.role, user.get("address", ""))
+        uid = store.add_user(body.role, body.name, username=body.username.strip() if has_password else None,
+                             password_hash=auth_mod.hash_secret(body.password) if has_password else None,
+                             email=email)
+    store.audit(user, "user.create", "user", uid, body.role + (", Google email set" if email else ""),
+                user.get("address", ""))
     return store.user(uid)
 
 
@@ -1455,6 +1618,8 @@ class UserPatch(BaseModel):
     phone: Optional[str] = None
     active: Optional[bool] = None
     password: Optional[str] = None
+    email: Optional[str] = None      # "" removes it, which also unlinks Google
+    role: Optional[str] = None       # never applied here; asking to change a pinned account's role is a 409
 
 
 @app.patch("/api/users/{uid}")
@@ -1462,13 +1627,26 @@ def update_user(uid: int, body: UserPatch, user=Depends(require(ADMIN))):
     target = store.user(uid)
     if not target:
         raise HTTPException(404, "No such account")
-    fields = {k: v for k, v in body.dict().items() if v is not None and k != "password"}
+    pin = access_policy.explicit_role(target["email"])
+    if pin and body.role is not None and body.role != pin:
+        raise HTTPException(409, f"This account's role is fixed to {pin} by the site's access list")
+    if pin and body.email is not None \
+            and _clean_email(body.email, uid) != (target["email"] or ""):
+        raise HTTPException(409, "This account's role is fixed by the site's access list: its address cannot change")
+    fields = {k: v for k, v in body.model_dump().items() if v is not None and k not in ("password", "email", "role")}
     if body.active is not None:
         fields["active"] = int(body.active)
     if body.password:
         fields["password_hash"] = auth_mod.hash_secret(body.password)
+    relinked = False
+    if body.email is not None:
+        email = _clean_email(body.email, uid)
+        if email != (target["email"] or ""):
+            # A new address is a new person as far as Google is concerned: the old Google identity loses access.
+            fields.update(email=email, google_sub=None)
+            relinked = True
     store.update_user(uid, **fields)
-    if body.password or body.active is False:
+    if body.password or body.active is False or relinked:
         store.drop_sessions_of(uid)       # a changed password or a disabled account ends every session
     store.audit(user, "user.update", "user", uid, ",".join(fields), user.get("address", ""))
     return store.user(uid)
@@ -1734,6 +1912,16 @@ def login_page(request: Request):
     return FileResponse(WEB / "login.html", headers={"Cache-Control": "no-store"})
 
 
+@app.get("/privacy")
+def privacy_page():
+    """Public: what the site keeps about the people who sign in. Google's consent screen links here."""
+    contact = escape(os.environ.get("PRIVACY_CONTACT", "").strip())
+    html = (WEB / "privacy.html").read_text(encoding="utf-8")
+    html = html.replace("{{contact}}", f'<a href="mailto:{contact}">{contact}</a>' if contact
+                        else "the project team")
+    return HTMLResponse(html, headers={"Cache-Control": "public, max-age=3600"})
+
+
 @app.get("/portal")
 def portal_page(request: Request):
     """A driver's own violations. Deliberately a separate page from the operator dashboard rather than a
@@ -1764,9 +1952,307 @@ app.include_router(storage.router)
 pay = api_payments.build(store, DATA, current_user, require, CONTROLLER, ADMIN, DRIVER)
 app.include_router(pay.router)
 cit.on_issued.append(pay.on_issued)              # citation notice to the registered owner's email
+
+
+def notify_recipient(c, v):
+    """A citation addressed to a driver account (the automatic reviewer's, for a plate nobody registered) is also
+    emailed to that account, unless the plate has a registered owner: pay.on_issued has already written to them.
+    In demo mode pay.on_issued writes to the test driver itself, so nothing is sent from here."""
+    try:
+        if cit.demo_recipient():
+            return
+        rid = c.get("recipient_user_id")
+        recipient = store.user(rid) if rid is not None else None
+        plate = (v or {}).get("plate_text_en") or ""
+        if not recipient or not recipient.get("email") or (registry_mod.by_plate(store, plate) or {}).get("email"):
+            return
+        base = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+        body = (f"A traffic citation has been issued against vehicle {plate or '(plate unreadable)'}.\n\n"
+                f"Case number: {c['citation_no']}\nViolation: {(v or {}).get('title', '')}\n\n"
+                f"{c.get('explanation') or ''}\n\nOpen the case on the portal to see the evidence and to dispute it: "
+                f"{base}/portal\nQuote the case number if you contact the traffic authority.")
+        pay.mailer.enqueue("citation_issued", recipient["email"], f"Traffic citation {c['citation_no']}", body,
+                           related=c["citation_no"])
+    except Exception as e:      # a notice that cannot be queued never undoes a citation
+        print(f"[citation] recipient notice not queued: {e}")
+
+
+cit.on_issued.append(notify_recipient)
 disputes_mod.on_decided.append(pay.on_decided)   # payment paused / cancelled / due again, and the decision email
 vehicles = api_vehicles.build(store, DATA, current_user, require, CONTROLLER, ADMIN)
 app.include_router(vehicles.router)
+
+# ---------------------------------------------------------------- the GPU analysis service (surveillance/gpu_jobs.py)
+
+def gpu_job_or_404(job_id):
+    job = store.gpu_job(job_id) if gpu_jobs.valid_job_id(job_id) else None
+    if job is None:
+        raise HTTPException(404, "No such job")
+    return job
+
+
+def _clean_video_name(name):
+    """The upload's file name made safe to keep on the disk: no folders, no odd characters."""
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name or "").name).strip("._") or "video"
+    return stem[:120]
+
+
+@app.post("/api/gpu/jobs")
+def gpu_create_job(name: str = Form(""), location: str = Form(""), start_time: str = Form(""),
+                   drive_url: str = Form(""), start_s: str = Form(""), duration_s: str = Form(""),
+                   file: Optional[UploadFile] = File(None), user=Depends(require(ADMIN))):
+    """Send one video to the GPU service: EITHER upload the file (`file`) OR give the link of a Google Drive file shared
+    as "Anyone with the link" (`drive_url`), exactly one. An uploaded video is saved to data/uploads/<job id>/; a
+    Drive video never touches this machine (the worker downloads it). `start_s` and `duration_s` (both empty = the
+    whole video) pick one slice to analyse. The job waits its turn (one at a time at the GPU service); its page
+    shows where it is."""
+    missing = gpu_jobs.missing_settings()
+    if missing:
+        raise HTTPException(503, "The GPU service is not set up on this server (missing: " + ", ".join(missing) + ")")
+    has_file = file is not None and bool(file.filename)
+    has_link = bool(drive_url.strip())
+    if has_file == has_link:
+        raise HTTPException(400, "Choose a video file or paste a Google Drive link (not both, not neither)")
+    try:
+        trim = gpu_jobs.parse_trim(start_s, duration_s)
+        drive_id = gpu_jobs.parse_drive_link(drive_url) if has_link else ""
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    when = None
+    if start_time:
+        try:
+            when = datetime.fromisoformat(start_time)
+        except ValueError:
+            raise HTTPException(400, "The start time must look like 2026-11-06T10:37:54") from None
+    job_id = gpu_jobs.new_job_id()
+    if has_link:
+        video_name = name.strip()[:120] or f"Drive {drive_id[:6]}"
+        how = "entered by you" if when else ""
+        if when is None and name.strip():
+            try:
+                when, how = detect_start_time(video_name)         # a name like 20261106_103754.mp4 holds the time
+            except Exception:                                    # noqa: BLE001 - a guess that fails is no loss
+                when, how = None, ""
+        job = gpu_jobs.register_job(store, DATA, job_id, None, video_name, user["user_id"], when, how, name, location,
+                                    drive_id=drive_id, trim=trim)
+        store.audit(user, "gpu.drive", "gpu_job", job_id, f"Drive file {drive_id[:6]}...", user.get("address", ""))
+        return gpu_jobs.job_view(store, job, detail=True)
+    if storage.storage.ingest_paused():
+        raise HTTPException(507, "Disk nearly full: uploads are paused until space is freed (see Storage)")
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in VIDEO_EXTS:
+        raise HTTPException(400, f"Not a video file: {file.filename}")
+    folder = gpu_jobs.upload_dir(DATA, job_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / _clean_video_name(file.filename)
+    written = 0
+    try:
+        with open(dest, "wb") as f:
+            while True:
+                block = file.file.read(16 * 1024 * 1024)
+                if not block:
+                    break
+                written += len(block)
+                if written > gpu_jobs.UPLOAD_MAX_BYTES:
+                    raise HTTPException(413, "That video is too large for the GPU service")
+                f.write(block)
+        if not written:
+            raise HTTPException(400, "The uploaded file is empty")
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    how = "entered by you" if when else ""
+    if when is None:
+        when, how = detect_start_time(file.filename)         # the original name usually holds the recording time
+        if not when:
+            when, how = detect_start_time(dest)
+    job = gpu_jobs.register_job(store, DATA, job_id, dest, Path(file.filename).name, user["user_id"], when, how,
+                                name, location, trim=trim)
+    store.audit(user, "gpu.upload", "gpu_job", job_id, f"{job['video_name']} ({written} bytes)", user.get("address", ""))
+    return gpu_jobs.job_view(store, job, detail=True)
+
+
+@app.get("/api/gpu/jobs")
+def gpu_list_jobs(limit: int = 50, offset: int = 0, user=Depends(require(CONTROLLER))):
+    return {"items": [gpu_jobs.job_view(store, j) for j in store.gpu_jobs(min(max(limit, 1), 200), max(offset, 0))],
+            "configured": gpu_jobs.configured(), "backend": gpu_jobs.backend(),
+            "ttl_days": gpu_jobs.ttl_days(), "rules": gpu_jobs.gpu_rules()}
+
+
+@app.get("/api/gpu/jobs/{job_id}")
+def gpu_get_job(job_id: str, user=Depends(require(CONTROLLER))):
+    job = gpu_job_or_404(job_id)
+    store.touch_gpu_job(job_id)             # opening a job restarts its 3-day clock
+    return gpu_jobs.job_view(store, store.gpu_job(job_id), detail=True)
+
+
+@app.post("/api/gpu/jobs/{job_id}/cancel")
+def gpu_cancel_job(job_id: str, user=Depends(require(ADMIN))):
+    gpu_job_or_404(job_id)
+    try:
+        job = gpu_jobs.cancel_job(store, job_id)
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+    store.audit(user, "gpu.cancel", "gpu_job", job_id, "", user.get("address", ""))
+    return gpu_jobs.job_view(store, job, detail=True)
+
+
+@app.post("/api/gpu/jobs/{job_id}/rerun")
+def gpu_rerun_job(job_id: str, user=Depends(require(ADMIN))):
+    """Run the same video again as a new job (its first run's cases stay as they are)."""
+    gpu_job_or_404(job_id)
+    if gpu_jobs.missing_settings():
+        raise HTTPException(503, "The GPU service is not set up on this server")
+    try:
+        job = gpu_jobs.rerun_job(store, DATA, job_id, user["user_id"])
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
+    except FileNotFoundError as e:
+        raise HTTPException(410, str(e)) from None
+    store.audit(user, "gpu.rerun", "gpu_job", job["id"], f"again from {job_id}", user.get("address", ""))
+    return gpu_jobs.job_view(store, job, detail=True)
+
+
+# What a Runpod worker calls. No session: the signature on the link is the credential, checked here. A link that does
+# not verify is 403 whatever else is true, so these routes cannot be used to find out what exists.
+
+def _signed(request, exp, sig):
+    state = gpu_jobs.check_link(request.method, request.url.path, exp, sig)
+    if state == "invalid":
+        raise HTTPException(403, "This link is not valid")
+    if state == "expired":
+        raise HTTPException(410, "This link has expired")
+
+
+def ranged_file(request, path):
+    """Serve a file with HTTP Range support (a worker reads a long video in pieces, and may be restarted mid-way)."""
+    size = path.stat().st_size
+    kind = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    start, end, status = 0, size - 1, 200
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", (request.headers.get("range") or "").strip())
+    if m and (m.group(1) or m.group(2)):                 # one range only; anything else is served whole
+        if m.group(1):
+            start = int(m.group(1))
+            end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+        else:
+            start = max(0, size - int(m.group(2)))
+        if start >= size or start > end:
+            return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{size}"})
+        status = 206
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    headers["Content-Length"] = str(end - start + 1)
+    if request.method == "HEAD":
+        return Response(status_code=status, headers=headers, media_type=kind)
+
+    def pieces():
+        left = end - start + 1
+        with open(path, "rb") as f:
+            f.seek(start)
+            while left > 0:
+                block = f.read(min(1 << 20, left))
+                if not block:
+                    break
+                left -= len(block)
+                yield block
+
+    return StreamingResponse(pieces(), status_code=status, headers=headers, media_type=kind)
+
+
+@app.api_route("/api/gpu/bundle/{name}", methods=["GET", "HEAD"])
+def gpu_bundle(name: str, request: Request, exp: str = "", sig: str = ""):
+    """The code + models tar a worker unpacks (built by gpu_jobs.build_bundle when a job is sent)."""
+    _signed(request, exp, sig)
+    f = DATA / "gpu_bundle" / name if re.fullmatch(r"[0-9a-f]{64}\.tar", name) else None
+    if f is None or not f.is_file():
+        raise HTTPException(404, "Not found")
+    return ranged_file(request, f)
+
+
+@app.api_route("/api/gpu/jobs/{job_id}/video", methods=["GET", "HEAD"])
+def gpu_job_video(job_id: str, request: Request, exp: str = "", sig: str = ""):
+    _signed(request, exp, sig)
+    job = gpu_job_or_404(job_id)
+    if job["video_source"] == "drive":
+        raise HTTPException(404, "Not found")                # this job's worker downloads the video from Drive
+    f = None if job["deleted_at"] else gpu_jobs.video_file(DATA, job)
+    if f is None:
+        raise HTTPException(410, "The video is no longer on the site")
+    store.touch_gpu_job(job_id, 60)
+    return ranged_file(request, f)
+
+
+@app.put("/api/gpu/jobs/{job_id}/results")
+async def gpu_job_results(job_id: str, request: Request, exp: str = "", sig: str = ""):
+    """The worker uploads its results tar here. Streamed to disk (3 GB at most) under a temporary name and renamed
+    when complete, so the importer never sees half a file."""
+    _signed(request, exp, sig)
+    job = gpu_job_or_404(job_id)
+    if job["status"] not in ("queued", "running"):
+        raise HTTPException(409, "This job is not waiting for results")
+    cap = gpu_jobs.RESULTS_MAX_BYTES
+    declared = request.headers.get("content-length") or ""
+    if declared.isdigit() and int(declared) > cap:
+        raise HTTPException(413, "The results are larger than 3 GB")
+    folder = gpu_jobs.upload_dir(DATA, job_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    if shutil.disk_usage(folder).free < (int(declared) if declared.isdigit() else 0) * 2 + (256 << 20):
+        raise HTTPException(507, "Not enough free disk space for the results")
+    final = gpu_jobs.results_path(DATA, job_id)
+    part = final.with_name(final.name + ".part")
+    digest, size = hashlib.sha256(), 0
+    try:
+        with open(part, "wb") as f:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > cap:
+                    raise HTTPException(413, "The results are larger than 3 GB")
+                digest.update(chunk)
+                await run_in_threadpool(f.write, chunk)
+        if not size:
+            raise HTTPException(400, "Empty upload")
+        os.replace(part, final)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    store.touch_gpu_job(job_id)
+    return {"ok": True, "bytes": size, "sha256": digest.hexdigest()}
+
+
+# What the workers boot from: public, and nothing secret inside (the files are in the repository).
+@app.get("/worker/start.sh")
+def worker_start_script():
+    return _worker_file("start.sh")
+
+
+@app.get("/worker/handler.py")
+def worker_handler():
+    return _worker_file("handler.py")
+
+
+def _worker_file(name):
+    f = ROOT / "serverless" / name
+    if not f.is_file():
+        raise HTTPException(404, "Not found")
+    return FileResponse(f, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/runs/{job_id}/report")
+def run_report_slash(job_id: str):
+    return RedirectResponse(f"/runs/{job_id}/report/", status_code=307)
+
+
+@app.get("/runs/{job_id}/{area}/{path:path}")
+def run_file(job_id: str, area: str, path: str, user=Depends(require(CONTROLLER))):
+    """A file of an unpacked GPU run for staff: /runs/<job>/report/ is the field-test report; its pictures and clips
+    sit in sibling folders (render, plates, rules ...) that the report links to with '../', so those are served here
+    too. Only those folders, and nothing outside them. Opening any of it restarts the job's 3-day clock."""
+    f = gpu_jobs.run_file(DATA, job_id, area, path)
+    if f is None:
+        raise HTTPException(404, "Not found")
+    store.touch_gpu_job(job_id, 60)
+    return media_response(f)
+
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon_ico():

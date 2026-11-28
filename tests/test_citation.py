@@ -705,6 +705,51 @@ class IssuingTests(StoreScratch):
                          ["citation.delivery", "citation.issue"])
 
 
+class DemoModeTests(StoreScratch):
+    """DEMO_SKIP_PLATE_MATCH=1 + DEMO_CITATION_RECIPIENT: no plate needed, every citation goes to the test driver."""
+    DEMO = {"DEMO_SKIP_PLATE_MATCH": "1", "DEMO_CITATION_RECIPIENT": "Tester@Example.com"}
+
+    def test_it_needs_both_settings(self):
+        self.assertEqual(cit.demo_recipient({}), "")
+        self.assertEqual(cit.demo_recipient({"DEMO_SKIP_PLATE_MATCH": "1"}), "")
+        self.assertEqual(cit.demo_recipient({"DEMO_CITATION_RECIPIENT": "t@example.com"}), "")
+        self.assertEqual(cit.demo_recipient({"DEMO_SKIP_PLATE_MATCH": "0", "DEMO_CITATION_RECIPIENT": "t@example.com"}), "")
+        self.assertEqual(cit.demo_recipient({"DEMO_SKIP_PLATE_MATCH": "1", "DEMO_CITATION_RECIPIENT": "not-an-address"}), "")
+        self.assertEqual(cit.demo_recipient(self.DEMO), "tester@example.com")
+
+    def test_off_an_unread_plate_is_still_refused(self):
+        with mock.patch.dict(os.environ, {"DEMO_CITATION_RECIPIENT": "tester@example.com"}):
+            os.environ.pop("DEMO_SKIP_PLATE_MATCH", None)
+            with self.assertRaises(cit.Refused):
+                self.issue(self.case(plate="", plate_status="unreadable"))
+
+    def test_an_officer_cites_an_unread_plate_to_the_test_driver(self):
+        with mock.patch.dict(os.environ, self.DEMO):
+            vid = self.case(plate="", plate_status="unreadable")
+            self.assertEqual(cit.blockers(self.store.violation(vid), self.root), [])
+            row, created, _ = self.issue(vid)
+        tester = self.store.user_by_email("tester@example.com")
+        self.assertTrue(created)
+        self.assertEqual((tester["role"], row["recipient_user_id"]), ("driver", tester["id"]))
+        self.assertIn(f"sent to user {tester['id']}", self.store.audit_trail("citation", row["citation_no"])[-1]["detail"])
+
+    def test_an_existing_account_is_reused_and_a_read_plate_goes_there_too(self):
+        uid = self.store.add_user("driver", "Tester", email="tester@example.com")
+        with mock.patch.dict(os.environ, self.DEMO):
+            row = self.issue(self.case())[0]
+            self.assertEqual(row["recipient_user_id"], uid)
+            self.assertEqual(self.issue(self.case(plate_status="pending", plate=""))[0]["recipient_user_id"], uid)
+
+    def test_a_staff_address_is_refused_rather_than_cited_to_nobody(self):
+        self.store.add_user("controller", "Cop", email="tester@example.com")
+        with mock.patch.dict(os.environ, self.DEMO):
+            vid = self.case(plate="", plate_status="unreadable")
+            with self.assertRaises(cit.Refused) as e:
+                self.issue(vid)
+        self.assertIn("staff account", str(e.exception))
+        self.assertIsNone(self.store.citation_by_violation(vid))
+
+
 class WithdrawAndVerifyTests(StoreScratch):
     def issued(self):
         vid = self.case()
@@ -1456,6 +1501,79 @@ class PortalTests(ServerScratch):
                      "/media/" + self.store.violation(self.vid)["snapshot"]):
             self.assertEqual(self.call("GET", path, self.drv)[0], 403, path)
         self.assertEqual(self.call("GET", f"/notice/{self.vid}", self.drv)[0], 302)   # redirected to /portal
+
+
+class ExplanationAndRecipientTests(StoreScratch):
+    """Issuing by the system reviewer (no user id), and the driver explanation and recipient on a citation."""
+
+    SYSTEM = {"name": "Qwen reviewer (qwen3-vl-plus)", "role": "system", "address": ""}
+    REVIEW = {"source": "qwen_review", "verdict": "violation", "confidence": 0.9,
+              "driver_explanation": "Your vehicle was parked on the kerb where parking is banned."}
+
+    def reviewed(self, **review):
+        vid = self.case()
+        self.store.set_vlm(vid, "done", {**self.REVIEW, **review})
+        return vid
+
+    def test_the_system_reviewer_can_issue_and_the_text_and_recipient_are_stored(self):
+        uid = self.store.add_user("driver", "Demo", email="demo@example.com")
+        vid = self.case()
+        row, created, _ = cit.issue(self.store, vid, self.SYSTEM, self.root, advisory=frozenset(), schedule={},
+                                    explanation="Plain words for the driver.", recipient_user_id=uid)
+        self.assertTrue(created)
+        self.assertEqual((row["explanation"], row["recipient_user_id"]), ("Plain words for the driver.", uid))
+        self.assertEqual((row["issued_by"], row["issued_by_name"]), (None, "Qwen reviewer (qwen3-vl-plus)"))
+        a = self.store.audit_trail("citation", row["citation_no"])[0]
+        self.assertEqual((a["action"], a["who"], a["role"], a["user_id"]),
+                         ("citation.issue", "Qwen reviewer (qwen3-vl-plus)", "system", None))
+        self.assertIn(f"sent to user {uid}", a["detail"])
+        self.assertEqual(cit.view(row)["explanation"], "Plain words for the driver.")
+
+    def test_a_police_citation_without_a_review_is_unchanged(self):
+        row = self.issue(self.case())[0]
+        self.assertEqual((row["explanation"], row["recipient_user_id"]), ("", None))
+        a = self.store.audit_trail("citation", row["citation_no"])[0]
+        self.assertNotIn("sent to user", a["detail"])
+
+    def test_a_police_citation_of_a_case_the_reviewer_called_a_violation_carries_its_account(self):
+        vid = self.reviewed()
+        row = self.issue(vid)[0]
+        self.assertTrue(row["explanation"].startswith("Vehicle DHAKA METRO-GA 12-3456 was recorded on "
+                                                      "25 October 2026 at 09:30, near Farmgate. "))
+        self.assertIn("parked on the kerb", row["explanation"])
+
+    def test_the_reviewers_account_is_not_sent_when_it_did_not_call_it_a_violation(self):
+        for verdict in ("unsure", "not_violation"):
+            row = self.issue(self.reviewed(verdict=verdict))[0]
+            self.assertEqual(row["explanation"], "", verdict)
+
+    def test_the_older_case_explanation_in_the_same_column_is_ignored(self):
+        vid = self.case()
+        self.store.set_vlm(vid, "done", {"verdict": "supported", "driver_explanation": "old shape", "ok": True})
+        self.assertEqual(self.issue(vid)[0]["explanation"], "")
+
+    def test_an_explicit_explanation_wins_over_the_stored_review(self):
+        row = self.issue(self.reviewed(), explanation="Officer's own words.")[0]
+        self.assertEqual(row["explanation"], "Officer's own words.")
+
+    def test_asking_again_does_not_rewrite_an_issued_citation(self):
+        vid = self.case()
+        first = cit.issue(self.store, vid, self.SYSTEM, self.root, advisory=frozenset(), schedule={},
+                          explanation="First text.")[0]
+        again, created, _ = cit.issue(self.store, vid, self.officer, self.root, advisory=frozenset(), schedule={},
+                                      explanation="Second text.")
+        self.assertFalse(created)
+        self.assertEqual((again["citation_no"], again["explanation"]), (first["citation_no"], "First text."))
+
+    def test_compose_uses_the_record_and_falls_back_when_facts_are_missing(self):
+        v = {"plate_text_en": "DHAKA METRO-GA 12-3456", "wall_time": "", "video_time_s": 75.0,
+             "camera_name": "Upload 3", "camera_location": ""}
+        self.assertEqual(cit.compose_explanation(v, "  It did a thing. "),
+                         "Vehicle DHAKA METRO-GA 12-3456 was recorded 01:15 into the video, near Upload 3. "
+                         "It did a thing.")
+        self.assertEqual(cit.compose_explanation(v, "   "), "")
+        self.assertEqual(cit.compose_explanation({**v, "wall_time": "garbage", "camera_name": ""}, "X."),
+                         "Vehicle DHAKA METRO-GA 12-3456 was recorded on garbage. X.")
 
 
 if __name__ == "__main__":

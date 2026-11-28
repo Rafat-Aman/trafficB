@@ -6,10 +6,12 @@ tests tell it to, and the app is a small FastAPI with a header-based stand-in fo
 """
 
 import json
+import os
 import sys
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -424,6 +426,69 @@ class OwnershipAndInvoiceTests(PayBase):
             self.assertEqual(self.call("GET", path)[0], 403, path)
             self.assertEqual(self.call("GET", path, role="controller")[0], 403, path)
             self.assertEqual(self.call("GET", path, role="admin")[0], 200, path)
+
+
+class RecipientTests(PayBase):
+    """A citation the automatic reviewer addressed to a driver account (a plate nobody registered) is that driver's
+    to see, pay and download, and nobody else's."""
+
+    def setUp(self):
+        super().setUp()
+        self.demo = self.store.add_user("driver", "Demo driver", email="demo@example.test")
+        vid = self.case(plate="DHAKA METRO-KHA 55-0505")             # registered to no one
+        row = self.issue(vid, recipient_user_id=self.demo)[0]
+        self.rno = row["citation_no"]
+
+    def test_the_payable_list_includes_a_citation_addressed_to_the_account(self):
+        items = self.j("GET", "/api/portal/citations/states", uid=self.demo)[1]["items"]
+        self.assertEqual(set(items), {self.rno})
+        self.assertEqual(items[self.rno]["state"], "unpaid")
+        self.assertTrue(items[self.rno]["can_pay"])
+        # the plate-based driver still sees only their own, and the first driver's list is unchanged
+        self.assertEqual(set(self.j("GET", "/api/portal/citations/states")[1]["items"]), {self.no})
+
+    def test_the_recipient_can_open_and_pay_it_and_download_the_invoice(self):
+        status, out = self.j("GET", f"/api/portal/citations/{self.rno}/payment", uid=self.demo)
+        self.assertEqual(status, 200, out)
+        tran = self.j("POST", f"/api/portal/citations/{self.rno}/pay", uid=self.demo, body={"provider": "test"})[1]["tran_id"]
+        status, out = self.j("POST", f"/api/portal/citations/{self.rno}/pay/simulate", uid=self.demo,
+                             body={"tran_id": tran, "outcome": "success"})
+        self.assertEqual((status, out["status"]), (200, "paid"))
+        self.assertEqual(self.call("GET", f"/api/portal/citations/{self.rno}/invoice.pdf", uid=self.demo)[0], 200)
+
+    def test_another_driver_cannot_reach_a_citation_addressed_to_someone_else(self):
+        for uid in (self.uid, self.other):
+            self.assertEqual(self.call("GET", f"/api/portal/citations/{self.rno}/payment", uid=uid)[0], 404)
+            self.assertNotIn(self.rno, self.j("GET", "/api/portal/citations/states", uid=uid)[1]["items"])
+        self.assertEqual(self.call("GET", f"/api/portal/citations/{self.no}/payment", uid=self.demo)[0], 404)
+
+
+class DemoModeEmailTests(PayBase):
+    """In demo mode the citation email goes to the test driver, carries the plain-English explanation, and a citation
+    addressed to them with no readable plate can still be disputed."""
+    ENV = {"DEMO_SKIP_PLATE_MATCH": "1", "DEMO_CITATION_RECIPIENT": "tester@example.test"}
+
+    def test_the_notice_goes_to_the_test_driver_with_the_explanation(self):
+        sent = []
+        with mock.patch.object(self.built.mailer, "enqueue", lambda *a, **k: sent.append(a)), \
+                mock.patch.dict(os.environ, self.ENV):
+            vid = self.case(plate="", plate_status="unreadable")
+            self.issue(vid, explanation="Your vehicle crossed a solid painted line on the road.")
+            self.built.on_issued(self.store.citation_by_violation(vid), self.store.violation(vid))
+        kind, to, _, body = sent[-1][:4]
+        self.assertEqual((kind, to), ("citation_issued", "tester@example.test"))
+        self.assertIn("What happened\nYour vehicle crossed a solid painted line", body)
+
+    def test_the_test_driver_can_dispute_a_citation_with_no_plate(self):
+        with mock.patch.dict(os.environ, self.ENV):
+            row = self.issue(self.case(plate="", plate_status="unreadable"))[0]
+        tester = self.store.user_by_email("tester@example.test")
+        d = disputes.file(self.store, row["citation_no"], {"user_id": tester["id"], "role": "driver", "name": "T"},
+                          STATEMENT, [])
+        self.assertEqual(d["status"], "open")
+        with self.assertRaises(cit.Refused):          # nobody else can, plate or no plate
+            disputes.file(self.store, row["citation_no"], {"user_id": self.uid, "role": "driver", "name": "K"},
+                          STATEMENT, ["DHAKAMETROGA123456"])
 
 
 if __name__ == "__main__":

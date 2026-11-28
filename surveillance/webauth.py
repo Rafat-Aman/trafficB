@@ -8,7 +8,8 @@ and there is no configuration that turns the check off.
 Bootstrapping
     A fresh database has no accounts, and an installation nobody can sign in to is useless. The first time
     the server starts without any admin it creates one and prints its password to the console once. That is
-    the only time a password is ever displayed, and it has to be changed on first sign-in.
+    the only time a password is ever displayed, and it has to be changed on first sign-in. (A site that turns
+    password sign-in off gets its administrator from the access list instead.)
 """
 
 import os
@@ -17,6 +18,7 @@ import time
 
 from fastapi import Cookie, Depends, HTTPException, Request
 
+from . import access_policy
 from .auth import (ADMIN, CONTROLLER, DRIVER, SESSION_COOKIE, SESSION_TTL_SEC, STAFF_SESSION_TTL_SEC,
                    can, hash_secret, new_token, token_fingerprint)
 
@@ -67,7 +69,8 @@ class Sessions:
         clear_session_cookie(response)
 
     def resolve(self, token):
-        """The signed-in user for a cookie, or None. Expired and disabled accounts resolve to nothing."""
+        """The signed-in user for a cookie, or None. Expired and disabled accounts resolve to nothing, and so does
+        an account the site's access list (surveillance/access_policy.py) no longer lets in."""
         if not token:
             return None
         now = time.time()
@@ -77,8 +80,10 @@ class Sessions:
         row = self.store.session(token_fingerprint(token))
         if not row or row["expires_at"] < now or not row["active"]:
             return None
+        if not access_policy.session_allowed(row.get("email"), row["role"], bool(row.get("username"))):
+            return None
         return {"user_id": row["user_id"], "role": row["role"], "name": row["name"],
-                "username": row["username"], "licence_no": row["licence_no"]}
+                "username": row["username"], "licence_no": row["licence_no"], "email": row.get("email") or ""}
 
 
 def make_dependencies(sessions):
@@ -110,8 +115,11 @@ def _emit(line):
 
 
 def ensure_admin(store, log=_emit):
-    """Create the first administrator if the database has none, and say so loudly, once."""
-    if store.count_users(ADMIN):
+    """Create the first administrator if the database has none, and say so loudly, once.
+
+    Not when password sign-in is turned off (LOGIN_METHODS): a password nobody may use is worth nothing, and the
+    administrator is then one of the accounts the access list creates."""
+    if store.count_users(ADMIN) or not access_policy.method_on("password"):
         return None
     username = os.environ.get("ADMIN_USER", "admin")
     password = os.environ.get("ADMIN_PASSWORD") or secrets.token_urlsafe(12)

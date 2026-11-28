@@ -16,10 +16,10 @@
     ["legal_retention_days", "Confirmed cases' evidence (days)", "3 years by default. This is the authority's decision, not the system's."],
     ["legal_retention_confirmed", "Authority has confirmed that period", "Until ticked, nothing in confirmed cases is deleted automatically."],
     ["delivery_clip_days", "Driver copies (days)", "Regenerable from the sealed original. Never removed while a citation stands."],
-    ["embed_days", "Keep appearance vectors (days)", "Only needed to link vehicles across cameras. The tracklet rows stay."],
+    ["embed_days", "Keep appearance vectors (days)", "Only needed to link vehicles across cameras. The vehicle-track records stay."],
     ["stale_part_minutes", "Stale unfinished clip (minutes)", "A .part.mp4 this old is a crashed encode and blocks citing."],
     ["orphan_days", "Files no case refers to (days, 0 = never)", "Reported, deleted only if you set a number."],
-    ["warn_pct", "Disk warning (%)", ""], ["pause_pct", "Pause new ingest (%)", "Queued videos wait until the disk drops below this."],
+    ["warn_pct", "Disk warning (%)", ""], ["pause_pct", "Hold new videos at (%)", "Videos in the queue wait until the disk drops below this."],
   ];
 
   async function api(path, opts = {}) {
@@ -50,7 +50,7 @@
     $("#disk").innerHTML = `<div class="card-head"><h2>Disk</h2></div>
       <div class="st-big">${d.pct}% full</div>
       <div class="meter"><i class="${cls}" style="width:${d.pct}%"></i></div>
-      <div class="small secondary">${bytes(d.used)} used of ${bytes(d.total)}; ${bytes(d.free)} free. Warning at ${d.warn_pct}%, ingest pauses at ${d.pause_pct}%.</div>
+      <div class="small secondary">${bytes(d.used)} used of ${bytes(d.total)}; ${bytes(d.free)} free. Warning at ${d.warn_pct}%; new videos wait from ${d.pause_pct}%.</div>
       ${d.message ? `<div class="banner ${esc(d.state)}">${esc(d.message)}</div>` : ""}`;
   }
   function drawUsage(inv) {
@@ -60,7 +60,7 @@
     const t = inv.tracklets;
     $("#usage").innerHTML = cats.map(([k, c]) => row(LABELS[k] || k, c.bytes, c.files + " files")).join("") +
       row("Database", inv.db_bytes, "") +
-      `<div class="small secondary" style="margin-top:6px">Tracklets: ${t.rows.toLocaleString()} rows; appearance vectors ${bytes(t.embed_bytes + t.reid_bytes)}, colour summaries ${bytes(t.hist_lab_bytes)}.</div>`;
+      `<div class="small secondary" style="margin-top:6px">Vehicle tracks: ${t.rows.toLocaleString()} records; appearance vectors ${bytes(t.embed_bytes + t.reid_bytes)}, colour summaries ${bytes(t.hist_lab_bytes)}.</div>`;
   }
   function drawGrowth(g) {
     const daysText = (d) => d > 3650 ? "more than 10 years" : d >= 730 ? `about ${Math.round(d / 365)} years` : d >= 60 ? `about ${Math.round(d / 30)} months` : `${Math.max(1, Math.round(d))} day${Math.round(d) === 1 ? "" : "s"}`;
@@ -73,9 +73,9 @@
   function drawPolicy(pol, bounds, edit) {
     $("#policy").innerHTML = `<div class="pol-grid">${POL.map(([k, label, why]) => {
       const v = pol[k];
-      const input = typeof v === "boolean" ? `<input type="checkbox" data-k="${k}" ${v ? "checked" : ""} ${edit ? "" : "disabled"}>`
-        : `<input type="number" data-k="${k}" value="${esc(v)}" min="${bounds[k][0]}" max="${bounds[k][1]}" ${edit ? "" : "disabled"}>`;
-      return `<label for="">${esc(label)}</label>${input}${why ? `<div class="why">${esc(why)}</div>` : ""}`;
+      const input = typeof v === "boolean" ? `<input type="checkbox" id="pol-${k}" data-k="${k}" ${v ? "checked" : ""} ${edit ? "" : "disabled"}>`
+        : `<input type="number" inputmode="numeric" id="pol-${k}" data-k="${k}" value="${esc(v)}" min="${bounds[k][0]}" max="${bounds[k][1]}" ${edit ? "" : "disabled"}>`;
+      return `<label for="pol-${k}">${esc(label)}</label>${input}${why ? `<div class="why">${esc(why)}</div>` : ""}`;
     }).join("")}</div>${edit ? `<p><button class="btn small primary" id="save-pol">Save policy</button> <span class="err" id="pol-err"></span></p>` : `<p class="muted small">Only an administrator can change the policy.</p>`}`;
     const save = $("#save-pol");
     if (save) save.onclick = async () => {
@@ -86,10 +86,10 @@
     };
   }
   function drawIngest(q) {
-    if (!q) { $("#ingest").innerHTML = `<p class="muted small">The ingest queue is not running on this server.</p>`; return; }
+    if (!q) { $("#ingest").innerHTML = `<p class="muted small">The video processing queue is not running on this server, so there is nothing to show here.</p>`; return; }
     const c = q.stats.counts;
     $("#ingest-note").textContent = `${c.running} running (max ${q.stats.max_parallel}), ${c.queued} queued, ${c.failed} failed` + (q.stats.paused ? ", PAUSED: disk full" : "");
-    if (!q.jobs.length) { $("#ingest").innerHTML = `<p class="muted small">No jobs yet.</p>`; return; }
+    if (!q.jobs.length) { $("#ingest").innerHTML = `<p class="muted small">No videos are waiting or being processed. Uploaded videos appear here while they are analysed.</p>`; return; }
     $("#ingest").innerHTML = `<table class="list"><thead><tr><th>Camera</th><th>State</th><th>Tries</th><th>Queued</th><th>Error</th><th></th></tr></thead><tbody>` +
       q.jobs.slice(0, 50).map((j) => `<tr><td>${esc(j.camera_name)}</td><td><span class="tag ${esc(j.state)}">${esc(j.state)}</span></td><td>${j.attempts}/${j.max_attempts}</td><td class="small">${esc(when(j.created_at))}</td><td class="small">${esc(j.error)}</td><td>${q.can_edit ? (["failed", "cancelled"].includes(j.state) ? `<button class="btn small" data-retry="${j.id}">Retry</button>` : ["queued", "running"].includes(j.state) ? `<button class="btn small danger" data-cancel="${j.id}">Cancel</button>` : "") : ""}</td></tr>`).join("") + `</tbody></table>`;
     document.querySelectorAll("[data-retry],[data-cancel]").forEach((b) => b.onclick = async () => {
@@ -113,21 +113,25 @@
   async function loadIngest() { try { S.ingest = await api("/api/ingest"); } catch (e) { S.ingest = null; } drawIngest(S.ingest); }
   async function load() {
     const d = S.data = await api("/api/storage");
-    $("#who").textContent = d.can_edit ? "administrator" : "view only";
+    $("#who").textContent = d.can_edit ? "" : "View only";      // name, role and Sign out: session.js
     drawDisk(d.disk); drawUsage(d.inventory); drawGrowth(d.growth); drawPolicy(d.policy, d.bounds, d.can_edit);
     $("#make-plan").disabled = !d.can_edit;
     await loadIngest();
   }
   $("#make-plan").onclick = async () => {
-    try { S.plan = await api("/api/storage/plan", { method: "POST" }); drawPlan(); } catch (e) { toast(e.message); }
+    const b = $("#make-plan");
+    b.disabled = true; b.textContent = "Working out the preview…";
+    try { S.plan = await api("/api/storage/plan", { method: "POST" }); drawPlan(); } catch (e) { toast("Could not make the preview: " + e.message); }
+    finally { b.disabled = !(S.data && S.data.can_edit); b.textContent = "Preview what would be deleted"; }
   };
   $("#apply-plan").onclick = async () => {
     if (!S.plan || !confirm(`Delete ${S.plan.totals.files} files (${bytes(S.plan.totals.bytes)})? This cannot be undone.`)) return;
+    $("#apply-plan").disabled = true;
     try {
       const r = await api("/api/storage/apply", { method: "POST", body: { plan_id: S.plan.id } });
       S.plan = { ...S.plan, status: "applied", dry_run: false, result: r }; drawPlan(); toast(`Freed ${bytes(r.freed_bytes)}`); load();
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast("Nothing was deleted: " + e.message); drawPlan(); }
   };
-  load().catch((e) => toast(e.message));
+  load().catch((e) => toast("Could not load the storage figures: " + e.message + ". Reload the page to try again."));
   setInterval(() => loadIngest().catch(() => {}), 10000);
 })();

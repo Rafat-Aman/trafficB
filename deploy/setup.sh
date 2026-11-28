@@ -3,9 +3,12 @@
 # user (not root), after deploy/push.sh has copied the code to ~/dhaka-traffic:
 #
 #   bash ~/dhaka-traffic/deploy/setup.sh traffic-nsu.southeastasia.cloudapp.azure.com
+#   bash ~/dhaka-traffic/deploy/setup.sh trafficbd.me www.trafficbd.me dhakatraffic.centralindia.cloudapp.azure.com
 #
-# The argument is the public host name Caddy gets an HTTPS certificate for (see deploy/README.md). Re-running is safe:
-# packages and the venv are updated, the secrets file is kept, the service is restarted.
+# The first argument is the public host name Caddy gets an HTTPS certificate for (see deploy/README.md). Any further
+# names also get a certificate and redirect to the first one, so logins live on one origin. Re-running is safe:
+# packages and the venv are updated, the secrets file is kept, the service is restarted. Without arguments it reuses
+# the names in the current Caddyfile.
 #
 # What it sets up:
 #   - 4 GB swap file           pip and the first model load briefly need more than a 4 GB VM has
@@ -29,8 +32,10 @@ DATA="$HOME/dhaka-traffic-data"
 ENV_FILE=/etc/dhaka-traffic.env
 UNIT=/etc/systemd/system/dhaka-traffic.service
 DOMAIN="${1:-}"
+REDIRECTS="${*:2}"
 if [[ -z "$DOMAIN" && -f /etc/caddy/Caddyfile ]]; then
     DOMAIN="$(awk 'NR==1 && $2=="{" {print $1}' /etc/caddy/Caddyfile)"
+    REDIRECTS="$(sed -n 's/^# redirects: //p' /etc/caddy/Caddyfile)"
 fi
 if [[ -z "$DOMAIN" ]]; then
     echo "usage: $0 <public host name>    e.g. traffic-nsu.southeastasia.cloudapp.azure.com" >&2
@@ -41,7 +46,10 @@ step() { echo; echo "==> $*"; }
 
 step "System packages"
 sudo apt-get update -q
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-venv python3-pip libgl1 libglib2.0-0 caddy curl openssl
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-venv python3-pip libgl1 libglib2.0-0 caddy curl openssl ffmpeg
+
+command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null \
+    || { echo "ffmpeg / ffprobe did not install (the site reads upload times and makes evidence clips with them)" >&2; exit 1; }
 
 step "Swap"
 if ! swapon --show=NAME --noheadings | grep -q .; then
@@ -117,6 +125,45 @@ VLM_BACKEND=off
 EOF
     echo "created $ENV_FILE"
 fi
+# Settings for the GPU analysis service and the sign-in lock. Appended once, to a new file and to an existing one, as
+# comments only: fill them in with sudoedit (the keys are secrets and never go in the repository).
+if ! sudo grep -q '^# --- GPU analysis service' "$ENV_FILE"; then
+    sudo tee -a "$ENV_FILE" >/dev/null <<'EOF'
+
+# --- GPU analysis service (see deploy/README.md) -------------------------------------------------------------------
+# runpod = uploads go to the GPU service and the old on-server CPU analysis answers 410. Unset = the old behaviour.
+# ANALYSIS_BACKEND=runpod
+# RUNPOD_API_KEY=            (secret: a restricted key that may only run this endpoint)
+# RUNPOD_ENDPOINT_ID=
+# GPU_LINK_SECRET=           (secret: 64 hex characters, e.g. openssl rand -hex 32; signs the worker's download links)
+# GPU_JOB_TIMEOUT_MIN=120
+# GPU_RULES=V4,V5,V12,V13
+# UPLOAD_TTL_DAYS=3          raw upload and run files are deleted this many days after last use; evidence is kept
+# Qwen reviews every flagged case before the police see it.
+# DASHSCOPE_API_KEY=         (secret)
+# QWEN_BASE_URL=
+# QWEN_REVIEW_MODEL=qwen3-vl-plus
+# VLM_AUTO_ISSUE_MIN_CONF=0.8
+# VLM_MAX_REVIEWS_PER_JOB=80
+# A citation whose plate has no registered owner goes to this driver account.
+# DEMO_CITATION_RECIPIENT=
+# Demo phase: 1 = skip plate reading and owner matching; EVERY citation goes to DEMO_CITATION_RECIPIENT.
+# DEMO_SKIP_PLATE_MATCH=1
+
+# --- Sign-in lock ---------------------------------------------------------------------------------------------------
+# google only = no password or one-time-code sign-in, and no first-start password admin is created.
+# LOGIN_METHODS=google
+# GOOGLE_CLIENT_ID=
+# Comma-separated Google addresses. A listed address always has that role. Anyone else is refused ("invite-only")
+# unless SITE_DRIVER_EMAILS is * or unset.
+# SITE_ADMIN_EMAILS=
+# SITE_POLICE_EMAILS=
+# SITE_DRIVER_EMAILS=
+EOF
+    echo "added the GPU service and sign-in lock settings (commented) to $ENV_FILE"
+fi
+# The env file is kept across runs, so keep its public URL in step with the main host name.
+sudo sed -i "s#^PUBLIC_BASE_URL=.*#PUBLIC_BASE_URL=https://$DOMAIN#" "$ENV_FILE"
 
 step "Service"
 sudo tee "$UNIT" >/dev/null <<EOF
@@ -152,6 +199,15 @@ $DOMAIN {
 	}
 }
 EOF
+if [[ -n "$REDIRECTS" ]]; then
+    sudo tee -a /etc/caddy/Caddyfile >/dev/null <<EOF
+
+# redirects: $REDIRECTS
+${REDIRECTS// /, } {
+	redir https://$DOMAIN{uri} permanent
+}
+EOF
+fi
 sudo systemctl enable -q caddy
 sudo systemctl reload caddy 2>/dev/null || sudo systemctl restart caddy
 

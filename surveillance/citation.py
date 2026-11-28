@@ -21,6 +21,19 @@ Fines
     is copied onto each citation when it is issued, so a later change to the schedule never rewrites a
     citation somebody already holds.
 
+Who may issue
+    A controller issues a citation by hand. The Qwen reviewer (surveillance/vlm_review.py) may also issue one on
+    its own authority when it is confident and the plate was read: it is "the system", a session with a name and
+    no user id, and every citation it issues is audited under that name. Either way the citation can carry the
+    plain-English explanation written for the driver, and the driver account it was sent to.
+
+Demo mode (no plate matching)
+    DEMO_SKIP_PLATE_MATCH=1 together with DEMO_CITATION_RECIPIENT=<email> is the demo phase: a citation no longer
+    needs a read plate, the owner registry is not consulted, and every citation - the Qwen reviewer's and an
+    officer's - is addressed and emailed to that one test driver account (created on first use; their first
+    Google sign-in links to it by email). Either variable missing means the normal rules. The address belongs in
+    the server's environment file, never in the repository.
+
 Sealing the evidence
     A citation says: these images and this video show this vehicle doing this. The files sit on an ordinary
     disk that a backup restore, a clean-up script or a person can change without anybody noticing. At issuance
@@ -64,9 +77,11 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
 import time
 from collections import Counter
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote
 
@@ -92,6 +107,40 @@ ADVISORY_CODES = advisory_codes()
 
 def is_advisory(code, codes=None):
     return (code or "").strip().upper() in (ADVISORY_CODES if codes is None else codes)
+
+
+_ON = ("1", "true", "yes", "on")
+
+
+def demo_recipient(env=None):
+    """The test driver's email while demo mode is on (see "Demo mode" above), else ''. Read at call time."""
+    env = os.environ if env is None else env
+    if (env.get("DEMO_SKIP_PLATE_MATCH") or "").strip().lower() not in _ON:
+        return ""
+    email = (env.get("DEMO_CITATION_RECIPIENT") or "").strip().lower()
+    return email if "@" in email else ""
+
+
+def demo_recipient_id(store, env=None):
+    """(user id or None, reason) of the demo driver's account, created on first use so the very first citation
+    reaches a test driver who has not signed in yet. None, with the reason, when demo mode is off, or the account
+    is disabled or belongs to staff (a citation is never addressed to a police or admin account)."""
+    email = demo_recipient(env)
+    if not email:
+        return None, "Demo mode is off."
+    user = store.user_by_email(email)
+    if user is None:
+        try:
+            uid = store.add_user("driver", email.split("@", 1)[0], email=email)
+            store.audit(None, "user.create", "user", uid, "driver, the demo citation recipient")
+        except sqlite3.IntegrityError:      # created by a request running at the same moment
+            pass
+        user = store.user_by_email(email)
+    if not user or not user.get("active"):
+        return None, "The demo test driver's account is disabled, so the citation has nobody to go to."
+    if user.get("role") != "driver":
+        return None, "The demo recipient address belongs to a staff account, not a driver; citations are not sent to it."
+    return user["id"], ""
 
 
 def fine_schedule(env=None, log=print):
@@ -283,6 +332,52 @@ def verify_summary(result):
     return "NOT intact: " + (", ".join(bad) or "no files listed")
 
 
+# ------------------------------------------------------------------ the explanation for the driver
+
+MAX_EXPLANATION_CHARS = 2000
+
+
+def _when_text(v):
+    """'on 25 October 2026 at 09:30', from the case's wall clock; the position in the video when there is none."""
+    wall = (v.get("wall_time") or "").strip()
+    if wall:
+        try:
+            t = datetime.fromisoformat(wall)
+            return f"on {t.day} {t.strftime('%B %Y')} at {t.strftime('%H:%M')}"
+        except ValueError:
+            return f"on {wall}"
+    sec = v.get("video_time_s")
+    if isinstance(sec, (int, float)):
+        return f"{int(sec // 60):02d}:{int(sec % 60):02d} into the video"
+    return "at a time that was not recorded"
+
+
+def compose_explanation(v, text):
+    """The explanation printed for the driver: the facts of the record, then the reviewer's plain-English account.
+
+    Date, time, place and plate come from the case row and nowhere else, so a reviewer that guessed any of them
+    cannot put the guess on a notice. `text` is only what the vehicle did and which rule it broke. Returns ''
+    when there is no account to give."""
+    text = " ".join(str(text or "").split())
+    if not text:
+        return ""
+    plate = v.get("plate_text_en") or v.get("plate_text") or "(plate not read)"
+    place = v.get("camera_location") or v.get("camera_name") or ""
+    head = f"Vehicle {plate} was recorded {_when_text(v)}" + (f", near {place}." if place else ".")
+    return (head + " " + text)[:MAX_EXPLANATION_CHARS]
+
+
+def qwen_explanation(v):
+    """The reviewer's account of a case, only when its review called the case a violation, else ''.
+
+    A police officer who cites a case the reviewer called doubtful or innocent must not send the driver the
+    reviewer's description of something it did not believe happened."""
+    review = v.get("vlm")
+    if isinstance(review, dict) and review.get("source") == "qwen_review" and review.get("verdict") == "violation":
+        return compose_explanation(v, review.get("driver_explanation"))
+    return ""
+
+
 # ------------------------------------------------------------------ eligibility and the operations on the store
 
 on_issued = []      # callbacks f(citation row, case) run after a NEW citation is issued (the notice email hooks in here)
@@ -299,7 +394,7 @@ def blockers(v, data_dir, advisory=None):
     if v["status"] != "confirmed":
         why.append(f"Only a case a controller has confirmed can be cited (this one is {v['status']}).")
     plate = v.get("plate_status") or ""
-    if plate not in CITABLE_PLATE:
+    if plate not in CITABLE_PLATE and not demo_recipient():     # demo mode: the test driver is named, not the plate
         why.append("The number plate is still being read." if plate == "pending" else
                    "The number plate could not be read, so the vehicle cannot be named in a citation.")
     rel = clean_rel(v.get("clip")) if v.get("clip") else None
@@ -330,8 +425,13 @@ def _make_delivery(clip_rel, data_dir, delivery, warnings):
     return dst_rel
 
 
-def issue(store, vid, user, data_dir, delivery=None, schedule=None, advisory=None, issued_at=None, prefix=None):
+def issue(store, vid, user, data_dir, delivery=None, schedule=None, advisory=None, issued_at=None, prefix=None,
+          explanation=None, recipient_user_id=None):
     """Issue the citation for a case. Returns (citation row, created, warnings).
+
+    `user` is a controller's session, or the system reviewer's (a name and no user id). `explanation` is the
+    text for the driver (left out, the Qwen reviewer's account of the case is used when it has one);
+    `recipient_user_id` is the driver account the citation is sent to when no registered owner is known.
 
     Idempotent: asking again for a case that already has a live citation returns it unchanged (and, if the
     driver's shorter video is still missing, tries to make it again). A withdrawn citation is not revived -
@@ -341,14 +441,16 @@ def issue(store, vid, user, data_dir, delivery=None, schedule=None, advisory=Non
     the trail, and it is how a clip that never finishes encoding gets noticed."""
     with _issue_lock:
         try:
-            return _issue(store, vid, user, data_dir, delivery, schedule, advisory, issued_at, prefix)
+            return _issue(store, vid, user, data_dir, delivery, schedule, advisory, issued_at, prefix,
+                          explanation, recipient_user_id)
         except Refused as e:
             if e.status != 404:      # asking about a case that does not exist is not worth a row
                 store.audit(user, "citation.refused", "violation", vid, str(e), user.get("address", ""))
             raise
 
 
-def _issue(store, vid, user, data_dir, delivery, schedule, advisory, issued_at, prefix):
+def _issue(store, vid, user, data_dir, delivery, schedule, advisory, issued_at, prefix, explanation,
+           recipient_user_id):
     v = store.violation(vid)
     if not v:
         raise Refused("Violation not found", 404)
@@ -369,15 +471,27 @@ def _issue(store, vid, user, data_dir, delivery, schedule, advisory, issued_at, 
     why = blockers(v, data_dir, advisory)
     if why:
         raise Refused(" ".join(why))
+    if recipient_user_id is None and demo_recipient():     # demo mode: every citation goes to the test driver
+        recipient_user_id, why = demo_recipient_id(store)
+        if recipient_user_id is None:
+            raise Refused(why)
     text, bundle = build_manifest(v, data_dir)
     fine = fine_for(v["code"], schedule)
     rel = _make_delivery(v["clip"], data_dir, delivery, warnings)
     row, created = store.create_citation(vid, user, fine, bundle, text, rel, issued_at,
                                          prefix or citation_prefix())
     if created:
+        text = (explanation if explanation is not None else qwen_explanation(v)) or ""
+        text = text.strip()[:MAX_EXPLANATION_CHARS]
+        if text or recipient_user_id is not None:
+            store.x("UPDATE citations SET explanation=?, recipient_user_id=? WHERE citation_no=?",
+                    (text, recipient_user_id, row["citation_no"]))
+            row = store.citation(row["citation_no"])
         store.audit(user, "citation.issue", "citation", row["citation_no"],
                     f"case TV-{vid} {v['code']} plate {v.get('plate_text_en') or '-'}; bundle {bundle}; "
-                    f"fine {fine_text(fine)}", user.get("address", ""))
+                    f"fine {fine_text(fine)}"
+                    + (f"; sent to user {recipient_user_id}" if recipient_user_id is not None else ""),
+                    user.get("address", ""))
         for callback in on_issued:
             try:
                 callback(row, v)

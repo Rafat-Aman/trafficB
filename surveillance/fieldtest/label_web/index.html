@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Plate labelling</title>
+<link rel="stylesheet" href="/static/label.css">
+</head>
+<body>
+<header class="bar">
+  <nav id="splits" class="splits" aria-label="Which set to label"></nav>
+  <button id="theme" class="ghost small" type="button" aria-label="Switch light or dark">◐ Auto</button>
+  <button id="logout" class="ghost small" type="button">Sign out</button>
+</header>
+
+<main id="app">
+  <p id="progress" class="progress"></p>
+
+  <section id="work" class="work">
+    <div class="left">
+      <div class="viewer">
+        <img id="plate" alt="Number plate">
+        <div class="views" id="views" role="group" aria-label="Which picture"></div>
+        <div class="viewbar">
+          <label class="check"><input type="checkbox" id="pixels"> Show pixels</label>
+          <span id="meta" class="meta"></span>
+        </div>
+      </div>
+      <p id="hint" class="hint" hidden></p>
+      <p id="earlier" class="earlier" hidden></p>
+    </div>
+
+    <form id="form" class="right" autocomplete="off" novalidate>
+      <div class="field">
+        <span class="lbl">District</span>
+        <div id="district" class="chips" role="group" aria-label="District"></div>
+        <div id="districtAll" class="all" hidden>
+          <input id="districtFilter" type="search" placeholder="Type to find a district" aria-label="Find a district"
+                 autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
+          <div id="districtList" class="chips list" role="group" aria-label="All districts"></div>
+        </div>
+      </div>
+
+      <div class="field">
+        <span class="lbl">Metro</span>
+        <div id="metro" class="chips" role="group" aria-label="Metro"></div>
+      </div>
+
+      <div class="field">
+        <span class="lbl">Letter</span>
+        <div id="letter" class="chips letters" role="group" aria-label="Letter"></div>
+      </div>
+
+      <div class="field">
+        <span class="lbl">Number</span>
+        <input id="digits" inputmode="numeric" placeholder="12-3456" maxlength="7" autocomplete="off"
+               autocorrect="off" spellcheck="false" enterkeyhint="done" aria-label="Number, six digits">
+      </div>
+
+
+      <p id="err" class="err" role="alert"></p>
+      <div class="actions">
+        <button type="submit" id="save" class="primary">Save</button>
+        <button type="button" id="unreadable">Can't read</button>
+        <button type="button" id="notplate">Not a plate</button>
+      </div>
+      <div class="actions minor">
+        <button type="button" id="back" class="ghost">← Back</button>
+        <button type="button" id="skip" class="ghost">Skip →</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="finished" class="finished" hidden>
+    <p>Every plate in this set has a label. Pick another set above.</p>
+  </section>
+
+  <details class="help">
+    <summary>How to label</summary>
+    <ul>
+      <li>Label what the <b>Real frame</b> shows. Stacked and Sharpened are only aids: if they disagree with the
+        real frame, trust the real frame.</li>
+      <li>Save a number only if you are sure of <b>all six digits</b>. Otherwise tap <b>Can't read</b>. Never
+        guess.</li>
+      <li>Digits clear but the district or letter is not: tap <b>Can't tell</b> in that row and save. A district that
+        isn't in the row is under <b>Other</b>.</li>
+      <li><b>Test</b> and <b>Validation</b> are blind on purpose: the model's reading is hidden so it can't sway
+        you. In <b>Train</b> the model's reading is filled in: fix anything wrong, then Save.</li>
+      <li>Sign board, window, blank or a cut-off plate: <b>Not a plate</b>.</li>
+      <li>Pinch to zoom. "Show pixels" shows the real pixels instead of a smoothed enlargement.</li>
+      <li>On a keyboard: Enter saves · U can't read · N not a plate · → skip · ← back · 1 2 3 switch pictures.</li>
+    </ul>
+  </details>
+</main>
+<script src="/static/label.js"></script>
+</body>
+</html>

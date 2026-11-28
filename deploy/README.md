@@ -106,6 +106,64 @@ On the VM (`ssh azureuser@<public-ip>`):
   `OTP_DELIVERY=echo` or `INSECURE_COOKIES=1` from `tools/run_dashboard.sh` to the server: it is on the public
   internet.
 
+## Sign in with Google
+
+Optional. Without it the login page is unchanged. To turn it on:
+
+1. Google Cloud console → **Google Auth Platform** (project `trafficbd`): Branding (app name, support email, home page
+   `https://trafficbd.me`, privacy link `https://trafficbd.me/privacy`, authorised domain `trafficbd.me`), Audience
+   **External** and **In production**. Only the basic scopes are used, so Google does not review the app. Do not
+   upload a logo: that triggers verification.
+2. **Clients → Create client → Web application**, Authorised JavaScript origins: `https://trafficbd.me` (plus
+   `http://localhost:8000` and `http://localhost` for the laptop). No redirect URI is needed, and the client secret is
+   not used.
+3. On the VM, in `/etc/dhaka-traffic.env`: `GOOGLE_CLIENT_ID=<the client id>` and `PRIVACY_CONTACT=<email shown on
+   /privacy>`, then `sudo systemctl restart dhaka-traffic`.
+
+Who becomes what: an unknown Google account becomes a **driver**. A staff account signs in with Google only after
+an administrator puts that Gmail address on it (People → Google email). Set it **before** that person first uses
+Google sign-in, or they get a driver account and the address is taken.
+
+## Locking the site to a few accounts
+
+Three settings in `/etc/dhaka-traffic.env` (setup.sh appends them as commented placeholders; the addresses live only
+there, never in the repository):
+
+- `LOGIN_METHODS=google` turns password and one-time-code sign-in off (their routes answer 403, and no first-start
+  password admin is created). Unset = all three, as on a laptop.
+- `SITE_ADMIN_EMAILS`, `SITE_POLICE_EMAILS` (role `controller`) and `SITE_DRIVER_EMAILS`: comma-separated Google
+  addresses. A listed address always has that role: the accounts are created at start-up, a different stored role is
+  corrected (and audited), and `/api/users` refuses to change it (409). Any other Google account is refused with
+  "This site is invite-only for now". Set `SITE_DRIVER_EMAILS=*` (or leave it unset) to let anyone in as a driver.
+- A session of an account that is no longer on the lists stops working at its next request.
+
+With none of these set nothing is checked and the site behaves as before.
+
+## GPU analysis service
+
+The VM only serves the site. Video analysis runs on a Runpod Serverless GPU worker (`serverless/`), and the old CPU
+analysis answers 410 once `ANALYSIS_BACKEND=runpod`. The flow, from the Upload page or `POST /api/gpu/jobs` (admin):
+
+1. The video is saved under `data/uploads/<job id>/` and queued. One job is at Runpod at a time; a poller thread
+   checks it every 15 seconds. Instead of a file the admin can paste the link of a Google Drive file shared as "Anyone
+   with the link" (`drive_url`): the worker downloads it, so the video never touches the admin's network or this VM
+   (a Drive job has no raw video here, and a rerun downloads it again). Optional "Start at" and "Length" fields
+   (`start_s`, `duration_s`; length 5 to 3600 s) analyse only that slice.
+2. The worker fetches the code bundle, the video and (at the end) PUTs its results back over **signed links**
+   (HMAC with `GPU_LINK_SECRET`, 11 hours, the signature is the only credential). `/worker/start.sh` and
+   `/worker/handler.py` are public and contain no secrets.
+3. The site unpacks the results safely, makes one case per flagged event of the rules in `GPU_RULES` (evidence is
+   copied to `data/evidence/gpu/<job id>/`), and the Qwen reviewer routes each case: confident violation with a read
+   plate = citation issued automatically with a plain-English explanation; anything else waits for the police.
+4. The raw video and run files are deleted `UPLOAD_TTL_DAYS` (default 3) after the job was last used (opening the job
+   or its report restarts the clock). Evidence the cases and citations use is kept. The report stays at
+   `/runs/<job id>/report/` until then.
+
+Needed in `/etc/dhaka-traffic.env`: `ANALYSIS_BACKEND=runpod`, `RUNPOD_API_KEY` (a key restricted to this endpoint),
+`RUNPOD_ENDPOINT_ID`, `GPU_LINK_SECRET` (`openssl rand -hex 32`), `PUBLIC_BASE_URL`, and for the review
+`DASHSCOPE_API_KEY` + `QWEN_BASE_URL`. Keys live only there. If the key file is not complete, uploads answer 503 and
+say which names are missing. `ffmpeg` (with `ffprobe`) is installed by setup.sh.
+
 ## DigitalOcean instead
 
 Same scripts, three differences:

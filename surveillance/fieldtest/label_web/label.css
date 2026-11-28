@@ -1,0 +1,122 @@
+:root {
+  --bg: #f4f5f7; --fg: #15181d; --muted: #5b636e; --card: #ffffff; --line: #d6dae0;
+  --accent: #1d4ed8; --accent-fg: #ffffff; --on: #e6ecfb; --err: #b42318;
+  color-scheme: light dark;
+}
+/* Theme: follows the phone/laptop setting unless the switch in the top bar picked one (data-theme on <html>). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #101216; --fg: #e7e9ed; --muted: #9aa2ad; --card: #191c22; --line: #2d323b;
+    --accent: #6b95ff; --accent-fg: #0b0d10; --on: #1f2b45; --err: #ff7466;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #101216; --fg: #e7e9ed; --muted: #9aa2ad; --card: #191c22; --line: #2d323b;
+    --accent: #6b95ff; --accent-fg: #0b0d10; --on: #1f2b45; --err: #ff7466;
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Bengali", "Noto Sans", sans-serif;
+}
+[hidden] { display: none !important; }
+
+button {
+  font: inherit; min-height: 44px; padding: 8px 14px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--card); color: var(--fg);
+  touch-action: manipulation;
+}
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+button.ghost { background: transparent; }
+button.small { min-height: 36px; padding: 6px 10px; font-size: 14px; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+
+.bar {
+  position: sticky; top: 0; z-index: 2; display: flex; gap: 8px; align-items: center;
+  padding: 8px; background: var(--card); border-bottom: 1px solid var(--line);
+}
+.splits { display: flex; gap: 6px; flex: 1; overflow-x: auto; }
+.split {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center;
+  padding: 4px 10px; line-height: 1.15; white-space: nowrap;
+}
+.split .t { font-size: 14px; font-weight: 600; }
+.split .c { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.split.on { background: var(--on); border-color: var(--accent); }
+
+main { max-width: 640px; margin: 0 auto; padding: 10px 12px 48px; }
+/* Wide screens: picture on the left (stays in view), the answer on the right. */
+@media (min-width: 960px) {
+  main { max-width: 1400px; padding: 14px 24px 48px; }
+  .work { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+  .left { position: sticky; top: 64px; }
+  #plate { max-height: 60vh; }
+  form { margin-top: 0; }
+  .help { max-width: 900px; }
+}
+.progress { margin: 2px 0 8px; color: var(--muted); font-size: 14px; }
+
+.viewer { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
+#plate {
+  display: block; width: 100%; height: auto; max-height: 42vh; object-fit: contain;
+  background: #000; border-radius: 8px;
+}
+#plate.pixelated { image-rendering: pixelated; }
+.views { display: flex; gap: 6px; margin-top: 8px; }
+.view { flex: 1; min-height: 40px; padding: 6px; font-size: 14px; }
+.view.on { background: var(--on); border-color: var(--accent); }
+.viewbar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px;
+  margin-top: 6px; font-size: 13px; color: var(--muted);
+}
+.check { display: flex; align-items: center; gap: 6px; min-height: 32px; }
+.check input { width: 20px; height: 20px; min-height: 0; }
+
+.hint, .earlier { margin: 10px 0 0; padding: 8px 10px; border-radius: 10px; font-size: 14px; }
+.hint { background: var(--on); }
+.earlier { border: 1px dashed var(--line); }
+
+form { margin-top: 10px; }
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
+.lbl { font-size: 13px; color: var(--muted); }
+
+/* Answer buttons ("chips"): one tap picks, a second tap on the same one clears it. */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 44px; padding: 6px 12px; font-size: 15px; border-radius: 10px; }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.chip.cant { border-style: dashed; color: var(--muted); }
+.chip.cant.on { color: var(--accent-fg); border-style: solid; }
+.letters { display: grid; grid-template-columns: repeat(auto-fill, minmax(54px, 1fr)); gap: 6px; }
+.chip.letter { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+  padding: 4px 2px; min-height: 52px; line-height: 1.1; }
+.chip.letter .g { font-size: 22px; }
+.chip.letter .n { font-size: 11px; color: var(--muted); }
+.chip.letter.on .n { color: inherit; }
+.chip.wide { grid-column: span 2; }
+.all { border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--card); }
+.all input { margin-bottom: 8px; }
+.chips.list { max-height: 260px; overflow-y: auto; }
+.chips.list .chip { min-height: 40px; font-size: 14px; }
+
+input {
+  font: inherit; font-size: 17px; width: 100%; min-height: 46px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); color: var(--fg);
+}
+#digits { font-size: 22px; letter-spacing: 2px; font-variant-numeric: tabular-nums; }
+.err { color: var(--err); min-height: 1.3em; margin: 2px 0 6px; font-size: 14px; }
+.actions { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 8px; }
+.actions.minor { grid-template-columns: 1fr 1fr; margin-top: 8px; }
+.finished { padding: 28px 8px; text-align: center; }
+.help { margin-top: 20px; font-size: 14px; color: var(--muted); }
+.help summary { cursor: pointer; min-height: 32px; }
+.help li { margin: 6px 0; }
+
+body.login { display: flex; min-height: 100vh; align-items: center; justify-content: center; }
+.card { width: min(92vw, 360px); background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+.card h1 { font-size: 20px; margin: 0 0 14px; }
+.card form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
+.card label { font-size: 14px; color: var(--muted); }

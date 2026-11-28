@@ -53,5 +53,6 @@ a.gid { cursor: pointer; text-decoration: underline; }
   .v-table td.c-photo { grid-row: span 4; }
   .v-table td[data-label]::before { content: attr(data-label) ": "; color: var(--text-muted); font-size: 11px; }
   .v-table td.c-photo::before { content: none; }
+  .v-table td.v-empty { grid-column: 1 / -1; }
   .v-pickers label { min-width: 100%; }
 }

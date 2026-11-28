@@ -91,7 +91,9 @@ CREATE TABLE IF NOT EXISTS users (
     phone TEXT DEFAULT '',          -- drivers: where the one-time code goes
     active INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
-    last_login TEXT
+    last_login TEXT,
+    email TEXT DEFAULT '',          -- lower case; the Google account that may sign in as this user
+    google_sub TEXT                 -- Google's stable account id, set on the first Google sign-in
 );
 CREATE TABLE IF NOT EXISTS vehicles (
     id INTEGER PRIMARY KEY,
@@ -188,15 +190,43 @@ CREATE TABLE IF NOT EXISTS citations (
     withdrawn_by INTEGER,
     withdrawn_by_name TEXT DEFAULT '',
     withdraw_reason TEXT DEFAULT '',
+    recipient_user_id INTEGER,          -- driver account it was sent to when no registered plate owner exists
+    explanation TEXT DEFAULT '',        -- plain-English account for the driver, written by the Qwen reviewer
     UNIQUE (year, seq)
 );
 CREATE INDEX IF NOT EXISTS ix_citation_status ON citations(status);
+-- One video sent to the GPU service (docs/fieldtest/GPU_SERVICE.md section 3). The camera row is not a foreign key:
+-- deleting a camera must not silently take the record of what was run with it.
+CREATE TABLE IF NOT EXISTS gpu_jobs (
+    id TEXT PRIMARY KEY,                -- uuid4 hex
+    camera_id INTEGER,                  -- the camera made for the upload (kind 'file', settings.analysis = 'gpu')
+    status TEXT NOT NULL DEFAULT 'uploaded',   -- uploaded queued running importing reviewing done failed cancelled
+    runpod_job_id TEXT,
+    video_path TEXT,                    -- relative to the data folder; NULL for a video that lives on Google Drive
+    video_name TEXT DEFAULT '',
+    video_bytes INTEGER DEFAULT 0,
+    video_source TEXT NOT NULL DEFAULT 'upload',   -- upload (saved on the site) or drive (the worker downloads it)
+    drive_id TEXT DEFAULT '',           -- the Google Drive file id, for video_source 'drive'
+    trim TEXT DEFAULT '',               -- JSON {"start_s", "duration_s"}: the slice to analyse; empty = whole video
+    created_by INTEGER,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL,         -- the clock the 3-day clean-up runs on
+    progress TEXT DEFAULT '',
+    error TEXT DEFAULT '',
+    result_dir TEXT,                    -- relative to the data folder; NULL until results are unpacked
+    summary TEXT DEFAULT '',            -- JSON: what the import and the review did
+    worker TEXT DEFAULT '',             -- JSON: what the worker reported (gpu, decoder, fps, stage seconds ...)
+    deleted_at TEXT                     -- when the raw video and run files were removed
+);
+CREATE INDEX IF NOT EXISTS ix_gpu_status ON gpu_jobs(status);
 """
 
 # What a case row carries about its citation, joined in so that no caller has to ask a second time (all NULL
 # when the case has none). `delivery_clip` is the driver's shorter copy of the clip.
 CITATION_COLUMNS = (" ct.citation_no, ct.status AS citation_status, ct.issued_at AS citation_issued_at,"
-                    " ct.fine_bdt AS citation_fine_bdt, ct.delivery_clip AS delivery_clip")
+                    " ct.fine_bdt AS citation_fine_bdt, ct.delivery_clip AS delivery_clip,"
+                    " ct.explanation AS citation_explanation, ct.recipient_user_id AS citation_recipient_id")
 CITATION_JOIN = " LEFT JOIN citations ct ON ct.violation_id=v.id"
 
 DEFAULT_SETTINGS = {
@@ -242,6 +272,24 @@ class Store:
                               ("reviewed_by_name", "TEXT DEFAULT ''")):
                 if col not in have:
                     self.db.execute(f"ALTER TABLE violations ADD COLUMN {col} {decl}")
+            have_u = {r[1] for r in self.db.execute("PRAGMA table_info(users)")}
+            for col, decl in (("email", "TEXT DEFAULT ''"), ("google_sub", "TEXT")):
+                if col not in have_u:
+                    self.db.execute(f"ALTER TABLE users ADD COLUMN {col} {decl}")
+            # Who receives a citation when no plate owner is registered (the demo driver), and the plain-English
+            # explanation the Qwen reviewer wrote for the driver (docs/fieldtest/GPU_SERVICE.md section 8).
+            have_c = {r[1] for r in self.db.execute("PRAGMA table_info(citations)")}
+            for col, decl in (("recipient_user_id", "INTEGER"), ("explanation", "TEXT DEFAULT ''")):
+                if have_c and col not in have_c:
+                    self.db.execute(f"ALTER TABLE citations ADD COLUMN {col} {decl}")
+            # One account per Google identity and per email, so a Google sign-in can never be ambiguous.
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_google ON users(google_sub)")
+            self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users(email) WHERE email <> ''")
+            have_g = {r[1] for r in self.db.execute("PRAGMA table_info(gpu_jobs)")}
+            for col, decl in (("video_source", "TEXT NOT NULL DEFAULT 'upload'"), ("drive_id", "TEXT DEFAULT ''"),
+                              ("trim", "TEXT DEFAULT ''")):
+                if have_g and col not in have_g:
+                    self.db.execute(f"ALTER TABLE gpu_jobs ADD COLUMN {col} {decl}")
             have_t = {r[1] for r in self.db.execute("PRAGMA table_info(tracklets)")}
             if have_t and "embed" not in have_t:
                 self.db.execute("ALTER TABLE tracklets ADD COLUMN embed BLOB")
@@ -267,10 +315,12 @@ class Store:
             return cur.lastrowid
 
     # ------------------------------------------------------------ accounts
-    def add_user(self, role, name="", username=None, password_hash=None, licence_no=None, phone=""):
-        return self.x("INSERT INTO users (role, name, username, password_hash, licence_no, phone,"
-                      " created_at) VALUES (?,?,?,?,?,?,?)",
-                      (role, name, username or None, password_hash, licence_no or None, phone, now()))
+    def add_user(self, role, name="", username=None, password_hash=None, licence_no=None, phone="", email="",
+                 google_sub=None):
+        return self.x("INSERT INTO users (role, name, username, password_hash, licence_no, phone, email,"
+                      " google_sub, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                      (role, name, username or None, password_hash, licence_no or None, phone,
+                       (email or "").strip().lower(), google_sub or None, now()))
 
     def user(self, uid):
         r = self.q("SELECT * FROM users WHERE id=?", (uid,))
@@ -284,13 +334,25 @@ class Store:
         r = self.q("SELECT * FROM users WHERE licence_no=? AND active=1", (licence_no,))
         return r[0] if r else None
 
+    def user_by_google(self, sub):
+        """The account a Google identity is linked to, active or not (the caller refuses disabled ones)."""
+        r = self.q("SELECT * FROM users WHERE google_sub=?", (sub,)) if sub else []
+        return r[0] if r else None
+
+    def user_by_email(self, email):
+        email = (email or "").strip().lower()
+        r = self.q("SELECT * FROM users WHERE email=?", (email,)) if email else []
+        return r[0] if r else None
+
     def users(self, role=None):
         w, a = (" WHERE role=?", (role,)) if role else ("", ())
-        return self.q("SELECT id, role, name, username, licence_no, phone, active, created_at, last_login"
-                      " FROM users" + w + " ORDER BY role, COALESCE(name, username, licence_no)", a)
+        return self.q("SELECT id, role, name, username, licence_no, phone, email,"
+                      " google_sub IS NOT NULL AS google_linked, active, created_at, last_login"
+                      " FROM users" + w + " ORDER BY role, COALESCE(name, username, licence_no, email)", a)
 
     def update_user(self, uid, **fields):
-        allowed = {"name", "phone", "active", "role", "password_hash", "username", "licence_no"}
+        allowed = {"name", "phone", "active", "role", "password_hash", "username", "licence_no", "email",
+                   "google_sub"}
         sets, args = [], []
         for k, v in fields.items():
             if k in allowed:
@@ -352,11 +414,37 @@ class Store:
         Leave `exclude_codes` unset for the configured policy; pass a collection only to change it on purpose."""
         if not plate_keys:
             return [], 0
-        skip = sorted(ADVISORY_CODES if exclude_codes is None else exclude_codes)
         norm = "REPLACE(REPLACE(UPPER(v.plate_text_en), ' ', ''), '-', '')"
         marks = ",".join("?" * len(plate_keys))
-        where = (f" WHERE ct.citation_no IS NOT NULL AND {norm} IN ({marks})")
-        args = list(plate_keys)
+        return self._cited_cases(f"{norm} IN ({marks})", list(plate_keys), limit, offset, exclude_codes)
+
+    def violations_for_recipient(self, user_id, limit=200, offset=0, exclude_codes=None):
+        """Cited cases whose citation was addressed to this driver account (citations.recipient_user_id): the
+        ones the automatic reviewer issued for a plate nobody has registered. Same rules as violations_for_plates:
+        only cited cases, and never an advisory code."""
+        return self._cited_cases("ct.recipient_user_id=?", [user_id], limit, offset, exclude_codes)
+
+    def recipient_plate_keys(self, user_id):
+        """The normalised plates on the citations addressed to this driver account, so the portal's dispute and
+        view checks (which work on plates) recognise them as the driver's own."""
+        keys = set()
+        for r in self.q("SELECT ct.manifest, v.plate_text_en FROM citations ct"
+                        " LEFT JOIN violations v ON v.id=ct.violation_id WHERE ct.recipient_user_id=?",
+                        (user_id,)):
+            try:
+                sealed = json.loads(r["manifest"] or "{}").get("plate") or ""
+            except ValueError:
+                sealed = ""
+            for text in (sealed, r["plate_text_en"] or ""):
+                key = "".join(ch for ch in text.upper() if ch not in " -\t\n")
+                if key:
+                    keys.add(key)
+        return keys
+
+    def _cited_cases(self, condition, args, limit, offset, exclude_codes):
+        skip = sorted(ADVISORY_CODES if exclude_codes is None else exclude_codes)
+        where = f" WHERE ct.citation_no IS NOT NULL AND {condition}"
+        args = list(args)
         if skip:
             where += f" AND v.code NOT IN ({','.join('?' * len(skip))})"
             args += skip
@@ -377,7 +465,7 @@ class Store:
                (fingerprint, user_id, role, expires_at, address, now()))
 
     def session(self, fingerprint):
-        r = self.q("SELECT s.*, u.name, u.username, u.licence_no, u.active FROM sessions s"
+        r = self.q("SELECT s.*, u.name, u.username, u.licence_no, u.email, u.active FROM sessions s"
                    " JOIN users u ON u.id=s.user_id WHERE s.fingerprint=?", (fingerprint,))
         return r[0] if r else None
 
@@ -659,6 +747,74 @@ class Store:
         self.x("UPDATE violations SET status=?, note=?, reviewed_at=?, reviewed_by=?, reviewed_by_name=?"
                " WHERE id=?", (status, note, now(), u.get("user_id"),
                                u.get("name") or u.get("username") or "", vid))
+
+    # ------------------------------------------------------------ GPU jobs (surveillance/gpu_jobs.py)
+    GPU_ACTIVE = ("queued", "running")           # a job the GPU service holds right now
+    GPU_FINISHED = ("done", "failed", "cancelled")
+    _GPU_FIELDS = {"camera_id", "status", "runpod_job_id", "video_path", "video_name", "video_bytes", "progress",
+                   "error", "result_dir", "summary", "worker", "deleted_at", "last_used_at"}
+
+    @staticmethod
+    def _gpu_job(r):
+        for k in ("summary", "worker"):
+            try:
+                r[k] = json.loads(r[k]) if r.get(k) else {}
+            except ValueError:
+                r[k] = {}
+        try:
+            r["trim"] = json.loads(r["trim"]) if r.get("trim") else None
+        except ValueError:
+            r["trim"] = None
+        return r
+
+    def add_gpu_job(self, job_id, camera_id, video_path, video_name, video_bytes, created_by=None,
+                    video_source="upload", drive_id="", trim=None):
+        at = now()
+        self.x("INSERT INTO gpu_jobs (id, camera_id, status, video_path, video_name, video_bytes, created_by,"
+               " created_at, updated_at, last_used_at, video_source, drive_id, trim) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (job_id, camera_id, "uploaded", video_path, video_name, video_bytes, created_by, at, at, at,
+                video_source, drive_id or "", json.dumps(trim) if trim else ""))
+        return self.gpu_job(job_id)
+
+    def gpu_job(self, job_id):
+        r = self.q("SELECT * FROM gpu_jobs WHERE id=?", (job_id,))
+        return self._gpu_job(r[0]) if r else None
+
+    def gpu_jobs(self, limit=100, offset=0):
+        """Newest first. Jobs whose files were removed stay listed: they are the record of what was run."""
+        return [self._gpu_job(r) for r in self.q("SELECT * FROM gpu_jobs ORDER BY created_at DESC, rowid DESC"
+                                                 " LIMIT ? OFFSET ?", (limit, offset))]
+
+    def gpu_jobs_in(self, statuses):
+        marks = ",".join("?" * len(statuses))
+        return [self._gpu_job(r) for r in self.q(f"SELECT * FROM gpu_jobs WHERE status IN ({marks})"
+                                                 " ORDER BY created_at, rowid", tuple(statuses))]
+
+    def update_gpu_job(self, job_id, **fields):
+        """Change columns of a job (only the ones that may change); `summary` and `worker` are given as dicts."""
+        sets, args = ["updated_at=?"], [now()]
+        for k, v in fields.items():
+            if k not in self._GPU_FIELDS:
+                continue
+            sets.append(f"{k}=?")
+            args.append(json.dumps(v, default=str) if k in ("summary", "worker") else v)
+        self.x(f"UPDATE gpu_jobs SET {', '.join(sets)} WHERE id=?", (*args, job_id))
+
+    def touch_gpu_job(self, job_id, min_gap_sec=0):
+        """Mark a job as used just now, which restarts its 3-day clock. With `min_gap_sec`, only when the last
+        touch is older than that, so a report page that fetches hundreds of pictures writes the row once."""
+        cutoff = datetime.fromtimestamp(datetime.now().timestamp() - min_gap_sec).isoformat(timespec="seconds")
+        self.x("UPDATE gpu_jobs SET last_used_at=? WHERE id=? AND last_used_at<=?", (now(), job_id, cutoff))
+
+    def expired_gpu_jobs(self, cutoff_iso):
+        """Jobs last used before `cutoff_iso` whose raw files are still on the disk and that are not running."""
+        marks = ",".join("?" * len(self.GPU_FINISHED + ("uploaded",)))
+        return [self._gpu_job(r) for r in self.q(
+            f"SELECT * FROM gpu_jobs WHERE deleted_at IS NULL AND last_used_at<? AND status IN ({marks})",
+            (cutoff_iso, *self.GPU_FINISHED, "uploaded"))]
+
+    def gpu_jobs_of_camera(self, camera_id):
+        return [self._gpu_job(r) for r in self.q("SELECT * FROM gpu_jobs WHERE camera_id=?", (camera_id,))]
 
     # ------------------------------------------------------------ citations
     def citation(self, no):

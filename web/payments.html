@@ -10,21 +10,22 @@
 </head>
 <body class="pay-page">
   <header class="pay-top">
-    <a class="btn small ghost" href="/">&larr; Dashboard</a>
+    <a class="btn small ghost" href="/">&larr; Back to dashboard</a>
     <h1>Fines and payments</h1>
     <span class="spacer"></span>
-    <span class="small secondary" id="who"></span>
+    <div data-session></div>
   </header>
   <main class="pay-body">
     <nav class="tabs" id="tabs" role="tablist">
-      <button data-tab="fines" class="on">Fines</button>
-      <button data-tab="registry">Owner contacts</button>
-      <button data-tab="payments">Payments</button>
-      <button data-tab="outbox">Outbox</button>
+      <button type="button" role="tab" data-tab="fines" class="on" aria-selected="true">Fines</button>
+      <button type="button" role="tab" data-tab="registry" aria-selected="false">Owner contacts</button>
+      <button type="button" role="tab" data-tab="payments" aria-selected="false">Payments</button>
+      <button type="button" role="tab" data-tab="outbox" aria-selected="false">Emails</button>
     </nav>
-    <section id="pane" class="card"></section>
+    <section id="pane" class="card" aria-live="polite"></section>
   </main>
   <div id="toast" class="pay-toast hidden" role="status"></div>
+  <script src="/static/session.js"></script>
   <script src="/static/payments.js"></script>
 </body>
 </html>

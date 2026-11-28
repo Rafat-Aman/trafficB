@@ -12,17 +12,18 @@
 </head>
 <body class="city-page">
   <header class="city-top">
-    <a class="btn small ghost" href="/">&larr; Dashboard</a>
+    <a class="btn small ghost" href="/">&larr; Back to dashboard</a>
     <h1>3D city &amp; signal optimiser</h1>
-    <span class="chip small hidden" id="synthetic-chip">SYNTHETIC demo layout</span>
+    <span class="chip small hidden" id="synthetic-chip" title="Made-up roads for demonstration, not a real junction">Demo layout (not real roads)</span>
     <span class="spacer"></span>
     <label class="small secondary">Colour links by
-      <select id="metric">
+      <select id="metric" aria-label="Colour links by">
         <option value="density">camera density (veh/km/lane)</option>
         <option value="speed">camera speed (km/h)</option>
         <option value="ratio">delay vs free flow</option>
       </select></label>
     <span class="small secondary" id="who"></span>
+    <div data-session></div>
   </header>
   <div class="city-body">
     <div class="city-map-wrap">
@@ -33,11 +34,11 @@
     </div>
     <aside class="city-panel">
       <nav class="tabs" id="tabs" role="tablist">
-        <button class="tab sel" data-tab="live" role="tab">Live</button>
-        <button class="tab" data-tab="rec" role="tab">Signals</button>
-        <button class="tab" data-tab="sim" role="tab">Simulate</button>
-        <button class="tab" data-tab="route" role="tab">Route</button>
-        <button class="tab hidden" data-tab="edit" id="tab-edit" role="tab">Edit</button>
+        <button type="button" class="tab sel" data-tab="live" role="tab" aria-selected="true">Live</button>
+        <button type="button" class="tab" data-tab="rec" role="tab" aria-selected="false">Signals</button>
+        <button type="button" class="tab" data-tab="sim" role="tab" aria-selected="false">Simulate</button>
+        <button type="button" class="tab" data-tab="route" role="tab" aria-selected="false">Route</button>
+        <button type="button" class="tab hidden" data-tab="edit" id="tab-edit" role="tab" aria-selected="false">Edit</button>
       </nav>
       <section class="card" id="p-live"></section>
       <section class="card hidden" id="p-rec"></section>
@@ -51,6 +52,7 @@
   <div id="toast" class="map-toast hidden" role="status"></div>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"
           integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
+  <script src="/static/session.js"></script>
   <script src="/static/city.js"></script>
 </body>
 </html>

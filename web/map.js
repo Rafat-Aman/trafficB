@@ -391,7 +391,7 @@
         <div class="gate-stage" id="gate-stage"><img id="gate-img" alt="Frame of ${esc(c.name)}" src="/api/cameras/${c.id}/frame?t=5&amp;n=${g.n}">${frameSvg(g.gates, g.cur)}</div>
         <div id="gate-err"></div>
         <p class="muted small">Click the corners of a gate on the picture, then Finish shape. Name it and say whether vehicles come in, leave or both there.</p>
-        <div class="topo-row"><input id="gd-name" placeholder="Name, e.g. north out" value="${esc(g.name)}" class="grow">
+        <div class="topo-row"><input id="gd-name" placeholder="Name, e.g. north out…" aria-label="Gate name" autocomplete="off" value="${esc(g.name)}" class="grow">
           <select id="gd-kind">${["in", "out", "both"].map((k) => `<option value="${k}" ${g.kind === k ? "selected" : ""}>${k}</option>`).join("")}</select></div>
         <div class="topo-row"><button class="btn small" id="gd-finish" ${g.cur.length < 3 ? "disabled" : ""}>Finish shape (${g.cur.length} points)</button>
           <button class="btn small" id="gd-undo" ${g.cur.length ? "" : "disabled"}>Undo point</button></div>
@@ -405,7 +405,7 @@
     }
     h += `<div class="topo-sub">Links</div>` + (mine.length ? mine.map((l) => `<div class="topo-row" data-link="${l.id}">
         <span class="grow">${esc(camName(l.from_camera))} <b>${esc(l.from_gate_name)}</b> → ${esc(camName(l.to_camera))} <b>${esc(l.to_gate_name)}</b></span>
-        ${ro ? `<span>${l.min_s}–${l.max_s} s</span>` : `<input type="number" min="0" step="1" value="${l.min_s}" data-min> – <input type="number" min="1" step="1" value="${l.max_s}" data-max> s
+        ${ro ? `<span>${l.min_s}–${l.max_s} s</span>` : `<input type="number" min="0" step="1" value="${l.min_s}" data-min aria-label="Shortest travel time (s)"> – <input type="number" min="1" step="1" value="${l.max_s}" data-max aria-label="Longest travel time (s)"> s
           <button class="btn small" data-lsave="${l.id}">Save</button><button class="btn small danger" data-ldel="${l.id}">Remove</button>`}
         <span class="muted small">${esc(l.window_source)}${l.distance_m ? ", " + Math.round(l.distance_m) + " m apart" : ""}</span></div>`).join("")
       : '<p class="muted small">No links to or from this camera.</p>');
@@ -432,7 +432,7 @@
       <div class="topo-row"><select id="nl-from" class="grow">${outs.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select> →
         <select id="nl-to">${others.map((o) => `<option value="${o.id}" ${o.id === n.to ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
         <select id="nl-gate">${ins.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join("")}</select></div>
-      <div class="topo-row"><input type="number" id="nl-min" min="0" placeholder="min s"> – <input type="number" id="nl-max" min="1" placeholder="max s"> s
+      <div class="topo-row"><input type="number" id="nl-min" min="0" placeholder="min s" aria-label="Shortest travel time (s)"> – <input type="number" id="nl-max" min="1" placeholder="max s" aria-label="Longest travel time (s)"> s
         <button class="btn primary small" id="nl-add">Add link</button></div>
       <p class="muted small" id="nl-hint">Leave the seconds empty to use the map's suggestion (needs both cameras placed).</p>`;
   }
@@ -524,7 +524,7 @@
     try { S.me = await api("/api/me"); } catch (e) { return; }
     if (!S.me.signed_in) { location.href = "/login"; return; }
     if (S.me.role === "driver") { location.href = "/portal"; return; }
-    $("#who").textContent = (S.me.name || S.me.username || "") + (isAdmin() ? " (administrator)" : " (view only)");
+    $("#who").textContent = isAdmin() ? "" : "View only";      // name, role and Sign out: session.js
     S.cfg = await api("/api/map/config");
     let provider = S.cfg.provider === "google" ? Google : Leaflet, note = "";
     try { await provider.load(S.cfg); }

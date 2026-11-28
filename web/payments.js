@@ -36,8 +36,8 @@
       <div class="scroll"><table><thead><tr><th>Code</th><th>Violation</th><th class="num">Amount (BDT)</th><th>Legal reference</th><th></th></tr></thead><tbody>
       ${d.items.map((r) => `<tr data-code="${esc(r.code)}"><td><b>${esc(r.code)}</b></td><td>${esc(r.title)}</td>
         ${r.advisory ? `<td colspan="3"><span class="chip">advisory - no fine</span></td>` : `
-        <td class="num"><input type="number" min="1" step="1" class="amt" value="${r.amount_bdt ?? ""}" placeholder="not set" style="width:100px"></td>
-        <td><input class="ref" value="${esc(r.legal_ref)}" placeholder="e.g. section and rule" maxlength="200" style="width:100%">
+        <td class="num"><input type="number" inputmode="numeric" min="1" step="1" class="amt" aria-label="Fine in taka for ${esc(r.code)}" value="${r.amount_bdt ?? ""}" placeholder="not set" style="width:100px"></td>
+        <td><input class="ref" aria-label="Legal reference for ${esc(r.code)}" value="${esc(r.legal_ref)}" placeholder="e.g. section and rule…" maxlength="200" style="width:100%">
           ${r.note ? `<div class="small ${r.placeholder ? "chip warn" : "muted"}">${esc(r.note)}</div>` : ""}
           ${r.source === "environment" ? '<div class="small muted">from FINE_SCHEDULE_BDT</div>' : ""}</td>
         <td><button class="btn small save">Save</button> ${r.source === "database" ? '<button class="btn small clear">Clear</button>' : ""}</td>`}
@@ -62,17 +62,18 @@
     const d = await api("/api/owners?q=" + encodeURIComponent(q));
     pane.innerHTML = `<div class="card-head"><h2>Vehicle owner registry</h2><span class="spacer"></span><span class="small muted">${d.total} entries</span></div>
       <p class="note">Plate to owner. The email here is where notices and receipts go; a licence number also lets that driver pay for the plate in the portal.</p>
-      <div class="row"><input id="q" placeholder="Search plate, name, email, licence" value="${esc(q)}"><button class="btn small" id="go">Search</button></div>
-      <div class="row"><input id="f-plate" placeholder="Plate *"><input id="f-name" placeholder="Owner name"><input id="f-mobile" placeholder="Mobile">
-        <input id="f-email" placeholder="Email"><input id="f-lic" placeholder="Licence no."><button class="btn primary small" id="add">Add</button></div>
+      <div class="row"><input id="q" type="search" placeholder="Search plate, name, email, licence…" aria-label="Search owners" autocomplete="off" spellcheck="false" value="${esc(q)}"><button class="btn small" id="go" type="button">Search</button></div>
+      <div class="row"><input id="f-plate" placeholder="Plate (required)" aria-label="Plate (required)" autocomplete="off" spellcheck="false"><input id="f-name" placeholder="Owner name" aria-label="Owner name" autocomplete="off">
+        <input id="f-mobile" type="tel" inputmode="tel" placeholder="Mobile" aria-label="Mobile" autocomplete="off">
+        <input id="f-email" type="email" placeholder="Email" aria-label="Email" autocomplete="off" spellcheck="false"><input id="f-lic" placeholder="Licence no." aria-label="Licence number" autocomplete="off" spellcheck="false"><button class="btn primary small" id="add" type="button">Add owner</button></div>
       <div class="scroll"><table><thead><tr><th>Plate</th><th>Owner</th><th>Mobile</th><th>Email</th><th>Licence</th><th></th></tr></thead><tbody>
       ${d.items.map((r) => `<tr data-id="${r.id}"><td><b>${esc(r.plate_text || r.plate_key)}</b></td><td>${esc(r.owner_name)}</td><td>${esc(r.mobile)}</td>
         <td>${esc(r.email)}</td><td>${esc(r.licence_no)}</td><td><button class="btn small edit">Edit</button> <button class="btn small del">Delete</button></td></tr>`).join("")
         || '<tr><td colspan="6" class="muted">No entries.</td></tr>'}</tbody></table></div>
       <h3 style="margin-top:18px">Import from CSV</h3>
       <p class="note">Columns: plate (required), owner_name, mobile, email, licence_no. Preview first; nothing changes until you apply.</p>
-      <input type="file" id="file" accept=".csv,text/csv"><textarea id="csv" placeholder="plate,owner_name,mobile,email,licence_no"></textarea>
-      <div class="row"><button class="btn small" id="preview">Preview (dry run)</button><button class="btn primary small" id="apply" disabled>Apply</button></div>
+      <input type="file" id="file" accept=".csv,text/csv" aria-label="CSV file to import"><textarea id="csv" aria-label="CSV text to import" placeholder="plate,owner_name,mobile,email,licence_no"></textarea>
+      <div class="row"><button class="btn small" id="preview" type="button">Preview import (changes nothing)</button><button class="btn primary small" id="apply" type="button" disabled>Apply import</button></div>
       <div id="import-out"></div>`;
     $("#go").onclick = () => registry($("#q").value);
     $("#q").onkeydown = (e) => { if (e.key === "Enter") registry($("#q").value); };
@@ -82,8 +83,8 @@
       const row = d.items.find((r) => r.id === +tr.dataset.id);
       $(".del", tr).onclick = async () => { if (confirm(`Delete ${row.plate_text || row.plate_key}?`)) { try { await api(`/api/owners/${row.id}`, { method: "DELETE" }); registry(q); } catch (e) { fail(e); } } };
       $(".edit", tr).onclick = () => {
-        tr.innerHTML = `<td><input class="e-plate" value="${esc(row.plate_text || row.plate_key)}"></td><td><input class="e-name" value="${esc(row.owner_name)}"></td>
-          <td><input class="e-mobile" value="${esc(row.mobile)}"></td><td><input class="e-email" value="${esc(row.email)}"></td><td><input class="e-lic" value="${esc(row.licence_no)}"></td>
+        tr.innerHTML = `<td><input class="e-plate" aria-label="Plate" value="${esc(row.plate_text || row.plate_key)}"></td><td><input class="e-name" aria-label="Owner name" value="${esc(row.owner_name)}"></td>
+          <td><input class="e-mobile" type="tel" aria-label="Mobile" value="${esc(row.mobile)}"></td><td><input class="e-email" type="email" aria-label="Email" value="${esc(row.email)}"></td><td><input class="e-lic" aria-label="Licence number" value="${esc(row.licence_no)}"></td>
           <td><button class="btn primary small ok">Save</button></td>`;
         $(".ok", tr).onclick = async () => {
           try { await api(`/api/owners/${row.id}`, { method: "PUT", body: { plate: $(".e-plate", tr).value, owner_name: $(".e-name", tr).value, mobile: $(".e-mobile", tr).value, email: $(".e-email", tr).value, licence_no: $(".e-lic", tr).value } }); registry(q); } catch (e) { fail(e); }
@@ -126,7 +127,7 @@
   // ---------------------------------------------------------------- Outbox
   async function outbox() {
     const d = await api("/api/outbox");
-    pane.innerHTML = `<div class="card-head"><h2>Outbox</h2></div>
+    pane.innerHTML = `<div class="card-head"><h2>Emails (outbox)</h2></div>
       <p class="note">${d.mode === "development" ? "Development mode: no SMTP server is set, so messages are saved here and as .eml files in data/outbox/. Nothing is sent." : "Messages are sent through the configured SMTP server; failures are retried with a growing delay."}</p>
       <div class="scroll"><table><thead><tr><th>#</th><th>To</th><th>Subject</th><th>Status</th><th>Created</th><th></th></tr></thead><tbody>
       ${d.items.map((m) => `<tr><td>${m.id}</td><td>${esc(m.recipient) || '<span class="muted">no address</span>'}</td><td>${esc(m.subject)}</td>
@@ -148,11 +149,10 @@
   const views = { fines, registry, payments, outbox };
   const show = (t) => {
     tab = t;
-    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-    pane.innerHTML = '<div class="empty">Loading...</div>';
-    views[t]().catch((e) => { pane.innerHTML = `<div class="errors">${esc(e.message)}</div>`; });
+    document.querySelectorAll("#tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === t); b.setAttribute("aria-selected", String(b.dataset.tab === t)); });
+    pane.innerHTML = '<div class="empty">Loading…</div>';
+    views[t]().catch((e) => { pane.innerHTML = `<div class="errors">Could not load this tab: ${esc(e.message)}. Reload the page to try again.</div>`; });
   };
   document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => show(b.dataset.tab));
-  fetch("/api/me").then((r) => r.json()).then((m) => { $("#who").textContent = m.name || m.username || ""; }).catch(() => {});
   show(tab);
 })();

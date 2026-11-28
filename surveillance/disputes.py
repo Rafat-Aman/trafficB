@@ -179,7 +179,9 @@ def file(store, no, user, statement, plate_keys, now=None, days=None):
     A citation that is not on one of the driver's verified plates is answered exactly like one that does not
     exist (404): a driver who guesses a number learns nothing about other people's citations."""
     c = store.citation(no) if cit.NUMBER_RE.match(no or "") else None
-    if not c or owner_plate_key(c, store.violation(c["violation_id"])) not in set(plate_keys):
+    # Addressed to this account (the automatic reviewer's, or demo mode's) counts even when the plate is blank.
+    addressed = bool(c) and c.get("recipient_user_id") is not None and c["recipient_user_id"] == user.get("user_id")
+    if not c or not (addressed or owner_plate_key(c, store.violation(c["violation_id"])) in set(plate_keys)):
         if c:
             store.audit(user, "portal.denied", "citation", no, "dispute on a citation that is not the driver's",
                         user.get("address", ""))

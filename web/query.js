@@ -109,25 +109,25 @@
   function renderAnswer(r) {
     const a = r.answer, card = $("#answer-card");
     card.classList.remove("hidden");
-    const route = `<div class="route"><span class="tag ${a.mode === "vlm" ? "vlm" : a.mode}">${a.mode === "index" ? "computed from the index" : a.mode === "vlm" ? "VLM reasoning" : "insufficient evidence"}</span>
-      <span>Routed as <b>${esc(r.route.intent)}</b>: ${esc((r.route.why || []).join("; "))} &rarr; ${esc(r.route.stage_b)}.</span></div>`;
+    const route = `<div class="route"><span class="tag ${a.mode === "vlm" ? "vlm" : a.mode}">${a.mode === "index" ? "counted from stored records" : a.mode === "vlm" ? "AI looked at the video" : "not enough evidence"}</span>
+      <span>How it was answered: <b>${esc(r.route.intent)}</b> question: ${esc((r.route.why || []).join("; "))} &rarr; ${esc(r.route.stage_b)}.</span></div>`;
     let body = "";
     if (a.mode === "index") {
       const bd = a.breakdown || {};
       const parts = Object.entries(bd.by_class || {}).map(([k, v]) => `${esc(k)} ${v}`).join(", ");
-      body = `<div class="ans-box index"><h3>Computed from the index</h3>
+      body = `<div class="ans-box index"><h3>Counted from stored records</h3>
         <div class="q-ans">${a.value != null && a.stats == null ? `<div class="big">${a.value}</div>` : ""}<div><p>${esc(a.text)}</p>
         ${parts ? `<p class="small muted">${parts}</p>` : ""}</div></div>
         ${(a.rows || []).length ? `<ul class="rows">${a.rows.map((x) => `<li>${esc(x.text)} <span class="muted">(${esc(camName(x.camera_id))})</span> <a href="#seg-${x.window_id}" data-seg="${x.window_id}">segment</a>${links(x) ? " · " + links(x) : ""}</li>`).join("")}</ul>` : ""}
         ${(a.caveats || []).length ? `<ul class="caveats">${a.caveats.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}</div>`;
     } else if (a.mode === "vlm") {
-      body = `<div class="ans-box vlm"><h3>VLM reasoning over ${a.evidence.length} retrieved segment${a.evidence.length === 1 ? "" : "s"}</h3>
+      body = `<div class="ans-box vlm"><h3>The AI looked at ${a.evidence.length} video moment${a.evidence.length === 1 ? "" : "s"}</h3>
         <p>${esc(a.text)}</p>
         <p class="small secondary">Cites ${a.citations.map((c) => `<a href="#seg-${c}" data-seg="${c}">segment ${c}</a>`).join(", ")}${a.confidence != null ? ` · model confidence ${Math.round(a.confidence * 100)}%` : ""}${a.seconds ? ` · ${a.seconds} s` : ""}</p>
         <div class="q-evidence">${a.evidence.map((e) => `<a href="#seg-${e.segment_id}" data-seg="${e.segment_id}"><img alt="frame from segment ${e.segment_id}" src="/api/query/segments/${e.segment_id}/thumb" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'thumb-missing',textContent:'no frame'}))">segment ${e.segment_id}: ${e.frames} frame${e.frames === 1 ? "" : "s"} (${esc(e.frame_source)})</a>`).join("")}</div>
         <ul class="caveats">${(a.limits || []).map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>`;
     } else {
-      body = `<div class="ans-box insufficient"><h3>Insufficient evidence</h3><p>${esc(a.text)}</p>
+      body = `<div class="ans-box insufficient"><h3>Not enough evidence to answer</h3><p>${esc(a.text)}</p>
         ${(a.evidence || []).length ? `<p class="small muted">${a.evidence.map((e) => `segment ${e.segment_id}: ${esc(e.note || e.frame_source)}`).join(" · ")}</p>` : ""}
         ${(a.limits || []).length ? `<ul class="caveats">${a.limits.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}</div>`;
     }
@@ -140,7 +140,7 @@
     wrap.classList.remove("hidden");
     const rt = r.retrieval || {};
     $("#results-note").textContent = `${segs.length} shown · ${rt.mode} retrieval · ${rt.total_rows} candidate rows` + ((rt.notes || []).length ? " · " + rt.notes.join("; ") : "");
-    if (!segs.length) { $("#results").innerHTML = `<div class="card muted">No segments matched. Loosen the structured query above, or check the cameras and time window.</div>`; return; }
+    if (!segs.length) { $("#results").innerHTML = `<div class="card muted">No video moments matched. Open “Change what was understood” above and remove a condition, or pick other cameras or times.</div>`; return; }
     const max = Math.max(...segs.map((s) => s.score), 0.01);
     $("#results").innerHTML = segs.map((s) => `
       <article class="q-seg${s.cited ? " cited" : ""}" id="seg-${s.id}">
@@ -182,7 +182,7 @@
       S.last = r;
       renderParsed(r.parsed); renderAnswer(r); renderSegments(r);
       history.replaceState(null, "", "?q=" + encodeURIComponent(q));
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast("Could not answer: " + e.message); }
     finally { S.busy = false; $("#go").disabled = false; $("#rerun").disabled = false; $("#go").textContent = "Ask"; }
   }
 
@@ -191,11 +191,11 @@
       const s = await api("/api/query/index/status");
       const when = s.built_at ? new Date(s.built_at * 1000).toLocaleString() : "never";
       $("#index-note").textContent = s.windows
-        ? `Index: ${s.windows} windows of ${s.window_s} s · ${s.vehicle_rows} vehicle passes · built ${when} · ${s.fts ? "full-text search on" : "plain-text search"}${s.unindexed_tracklets ? ` · ${s.unindexed_tracklets} tracklets not indexed yet` : ""}`
-        : "The index is empty: no analysed video yet" + (S.me && S.me.role === "admin" ? " (use Rebuild index)." : ".");
-      if (!s.reasoner) $("#index-note").textContent += " · visual reasoner not running: causal questions will say so";
+        ? `Search index: ${s.windows} time slices of ${s.window_s} s · ${s.vehicle_rows} vehicle passes · updated ${when}${s.fts ? "" : " · simple text search"}${s.unindexed_tracklets ? ` · ${s.unindexed_tracklets} vehicle tracks not added yet` : ""}`
+        : "Nothing to search yet: no video has been analysed" + (S.me && S.me.role === "admin" ? ". After analysing one, press Rebuild search index." : ". Ask an administrator to analyse a video first.");
+      if (!s.reasoner) $("#index-note").textContent += " · the AI that looks at video is not running, so “why” questions cannot be answered now";
       if (s.job && s.job.state === "running") setTimeout(loadStatus, 1500);
-      else if (s.job && s.job.state === "failed") toast("Rebuild failed: " + s.job.error);
+      else if (s.job && s.job.state === "failed") toast("Rebuilding the search index failed: " + s.job.error + ". Try again; if it keeps failing, check the server log.");
     } catch (e) { $("#index-note").textContent = e.message; }
   }
 
@@ -203,7 +203,6 @@
     try { S.me = await api("/api/me"); } catch (e) { return; }
     if (!S.me.signed_in) { location.href = "/login"; return; }
     if (S.me.role === "driver") { location.href = "/portal"; return; }
-    $("#who").textContent = S.me.name || S.me.username || "";
     try { S.cams = await api("/api/cameras"); } catch (e) { S.cams = []; }
     $("#examples").innerHTML = EXAMPLES.map((x) => `<button type="button" class="q-ex">${esc(x)}</button>`).join("");
     $("#examples").querySelectorAll(".q-ex").forEach((b) => b.onclick = () => { $("#question").value = b.textContent; ask(false); });
@@ -212,7 +211,7 @@
     if (S.me.role === "admin") {
       const rb = $("#rebuild"); rb.classList.remove("hidden");
       rb.onclick = async () => {
-        try { await api("/api/query/index/rebuild", { method: "POST", body: {} }); toast("Rebuilding the index in the background"); setTimeout(loadStatus, 800); }
+        try { await api("/api/query/index/rebuild", { method: "POST", body: {} }); toast("Rebuilding the search index in the background…"); setTimeout(loadStatus, 800); }
         catch (e) { toast(e.message); }
       };
     }

@@ -308,7 +308,7 @@
   }
   function renderLive() {
     const L = S.live, el = $("#p-live");
-    if (!L) { el.innerHTML = '<div class="card-head"><h2>Live traffic</h2></div><p class="muted">' + esc(S.liveErr || "Loading...") + "</p>"; return; }
+    if (!L) { el.innerHTML = '<div class="card-head"><h2>Live traffic</h2></div><p class="muted">' + esc(S.liveErr || "Loading…") + "</p>"; return; }
     const cams = L.cameras.filter((c) => c.placed);
     const nlive = L.links.filter((l) => l.status === "live").length, nstale = L.links.filter((l) => l.status === "stale").length;
     el.innerHTML = `<div class="card-head"><h2>Live traffic</h2></div>
@@ -363,7 +363,7 @@
   }
   function renderRec() {
     const R_ = S.rec, el = $("#p-rec");
-    if (!R_) { el.innerHTML = '<div class="card-head"><h2>Signal timing recommendation</h2></div><p class="muted">Loading...</p>'; return; }
+    if (!R_) { el.innerHTML = '<div class="card-head"><h2>Signal timing recommendation</h2></div><p class="muted">Loading…</p>'; return; }
     el.innerHTML = `<div class="card-head"><h2>Signal timing recommendation</h2></div>
       <p class="small"><b>${esc(R_.disclaimer)}</b> ${esc(R_.method)}</p>
       <p class="small muted">The green dots on the map show the phase with the most green in this suggestion ("favoured"), not the real signal's state, which this system does not read.</p>
@@ -406,7 +406,7 @@
     const btn = $("#s-run"), msg = $("#s-msg");
     const body = { horizon_s: +$("#s-h").value, load: +$("#s-l").value, seed: +$("#s-seed").value, frames: true };
     if ($("#s-ev").value === "1") body.ev = { origin: $("#s-o").value, dest: $("#s-d").value, depart_s: Math.round(body.horizon_s * 0.3) };
-    btn.disabled = true; msg.textContent = "Running (can take up to a minute)...";
+    btn.disabled = true; msg.textContent = "Running (can take up to a minute)…";
     try { S.sim = await api("/api/optimize/simulate", { method: "POST", body }); S.simRun = 0; S.simIdx = 0; S.playing = false; S.sim.params.horizon_s = body.horizon_s; renderSim(); renderPlay(); drawLive(); }
     catch (e) { msg.innerHTML = `<span class="err">${esc(e.message)}</span>`; btn.disabled = false; }
   }
@@ -587,7 +587,7 @@
       catch (e) { $("#e-msg").innerHTML = `<p class="err">${esc(e.message)}</p>`; }
     };
     const del = $("#e-delete");
-    if (del) del.onclick = async () => { if (!confirm("Delete the saved network? Reads fall back to the synthetic demo.")) return; try { await api("/api/optimize/network", { method: "DELETE" }); S.draft = null; await refresh(true); renderEdit(); } catch (e) { toast(e.message); } };
+    if (del) del.onclick = async () => { if (!confirm("Delete the saved road network? The page then shows the made-up demo network again. This cannot be undone.")) return; try { await api("/api/optimize/network", { method: "DELETE" }); S.draft = null; await refresh(true); renderEdit(); } catch (e) { toast(e.message); } };
   }
   async function saveNet() {
     const msg = $("#e-msg");
@@ -625,7 +625,7 @@
 
   function setTab(t) {
     S.tab = t; S.pick = null;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("sel", b.dataset.tab === t));
+    document.querySelectorAll(".tab").forEach((b) => { b.classList.toggle("sel", b.dataset.tab === t); b.setAttribute("aria-selected", String(b.dataset.tab === t)); });
     ["live", "rec", "sim", "route", "edit"].forEach((k) => $("#p-" + k).classList.toggle("hidden", k !== t));
     if (t !== "sim") { S.playing = false; clearInterval(playTimer); S.simFrame = false; }
     if (t === "sim") renderSim();
@@ -639,7 +639,7 @@
     try { S.me = await api("/api/me"); } catch (e) { return; }
     if (!S.me.signed_in) { location.href = "/login"; return; }
     if (S.me.role === "driver") { location.href = "/portal"; return; }
-    $("#who").textContent = (S.me.name || S.me.username || "") + (isAdmin() ? " (administrator)" : " (view only)");
+    $("#who").textContent = isAdmin() ? "" : "View only";      // name, role and Sign out: session.js
     if (isAdmin()) $("#tab-edit").classList.remove("hidden");
     renderHonest();
     if (typeof maplibregl === "undefined") { $("#city-map").innerHTML = '<p class="err" style="padding:16px">The map library did not load (it comes from unpkg.com, and the 3D tiles from tiles.openfreemap.org). Check the internet connection.</p>'; return; }

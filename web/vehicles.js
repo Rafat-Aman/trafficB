@@ -32,7 +32,7 @@
   const plateCell = (r) => (r.plate ? `<div class="v-plate">${esc(r.plate)}</div>` : "") +
     `<span class="tag ${tagClass(r.plate_status)}" title="${esc(STATUS_HELP[r.plate_status] || "")}">${esc(r.plate_status || "-")}</span>`;
   const seen = (wall, video) => wall ? esc(wall) : (video != null ? `video ${Math.floor(video / 60)}:${String(Math.round(video % 60)).padStart(2, "0")}` : "");
-  const gidLink = (g) => g ? `<a class="gid" data-gid="${esc(g)}">G${esc(g)}</a>` : '<span class="muted">-</span>';
+  const gidLink = (g) => g ? `<a class="gid" href="#" data-gid="${esc(g)}" title="Find this vehicle on every camera">G${esc(g)}</a>` : '<span class="muted">-</span>';
 
   function filterParams(extra = {}) {
     return { camera_id: S.camera, run_id: S.run, q: S.q, status: S.status, ...extra };
@@ -46,26 +46,26 @@
   }
   async function loadRuns() {
     const sel = $("#run");
-    if (!S.camera) { sel.innerHTML = '<option value="">Newest</option>'; sel.disabled = true; return; }
+    if (!S.camera) { sel.innerHTML = '<option value="">Latest</option>'; sel.disabled = true; return; }
     const d = await api("/api/passed/runs?" + qs({ camera_id: S.camera }));
-    sel.innerHTML = '<option value="">Newest run</option><option value="all">All runs</option>' +
-      d.items.map((r) => `<option value="${esc(r.run_id)}">Run ${esc(r.run_id)} - ${esc(r.vehicles)} vehicles${r.first_seen ? " - " + esc(r.first_seen) : ""}</option>`).join("");
+    sel.innerHTML = '<option value="">Latest analysis</option><option value="all">All analyses</option>' +
+      d.items.map((r) => `<option value="${esc(r.run_id)}">Analysis ${esc(r.run_id)} · ${esc(r.vehicles)} vehicles${r.first_seen ? " · " + esc(r.first_seen) : ""}</option>`).join("");
     sel.disabled = false;
     sel.value = S.run;
   }
 
   async function load() {
-    $("#note").textContent = "Loading...";
+    $("#note").textContent = "Loading…";
     try {
       const d = await api("/api/passed?" + qs(filterParams({ limit: PAGE, offset: S.offset })));
       S.items = d.items; S.total = d.total; S.resolvedRun = d.run_id;
       render(d);
-    } catch (e) { $("#note").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+    } catch (e) { $("#note").innerHTML = `<span class="err">Could not load the list: ${esc(e.message)}. Try again, or reload the page.</span>`; }
     $("#csv").href = "/api/passed/export.csv?" + qs(filterParams());
   }
 
   function render(d) {
-    $("#rows").innerHTML = S.items.map((r) => `<tr data-id="${esc(r.id)}" class="${S.sel === r.id ? "sel" : ""}">
+    $("#rows").innerHTML = S.items.map((r) => `<tr data-id="${esc(r.id)}" class="${S.sel === r.id ? "sel" : ""}" tabindex="0">
       <td class="c-photo">${r.thumb_url ? `<img class="th" loading="lazy" alt="" src="${esc(r.thumb_url)}">` : '<div class="th"></div>'}</td>
       <td class="num" data-label="Vehicle">#${esc(r.track_id)}${S.camera ? "" : ` <span class="muted small">${esc(r.camera_name || "")}</span>`}</td>
       <td data-label="Class">${esc(r.cls)}</td>
@@ -74,16 +74,18 @@
       <td class="num" data-label="First seen">${seen(r.first_wall, r.first_video_t)}</td>
       <td class="num" data-label="Last seen">${seen(r.last_wall, r.last_video_t)}</td>
       <td data-label="Global id">${gidLink(r.global_id)}</td></tr>`).join("") ||
-      '<tr><td colspan="8" class="muted" style="padding:16px">No vehicles match.</td></tr>';
+      `<tr><td colspan="8" class="muted v-empty" style="padding:16px">${S.q || S.status || S.camera
+        ? "No vehicles match. Clear the search box or choose “All cameras” and “Any” plate status."
+        : "No passing vehicles are recorded yet. They appear here after a camera or video has been analysed with “Record every passing vehicle” switched on."}</td></tr>`;
     const a = S.total ? S.offset + 1 : 0, b = Math.min(S.total, S.offset + PAGE);
     $("#page-note").textContent = `${a}-${b} of ${S.total}`;
     $("#prev").disabled = S.offset === 0;
     $("#next").disabled = b >= S.total;
-    const run = d.run_id != null ? ` Showing run ${d.run_id}.` : "";
+    const run = d.run_id != null ? ` Showing analysis ${d.run_id}.` : "";
     $("#note").textContent = `${S.total} passed vehicle${S.total === 1 ? "" : "s"}.${run} Records expire after ${S.retention || 30} days: these drivers broke no rule.`;
     const counts = d.plate_status_counts || {};
     $("#status-chips").innerHTML = Object.entries(counts).sort((x, y) => y[1] - x[1]).map(([k, n]) =>
-      `<button type="button" data-status="${esc(k)}" class="${S.status === k ? "on" : ""}" title="${esc(STATUS_HELP[k] || "")}">${esc(k || "-")} ${esc(n)}</button>`).join("");
+      `<button type="button" data-status="${esc(k)}" class="${S.status === k ? "on" : ""}" aria-pressed="${S.status === k}" title="${esc(STATUS_HELP[k] || "")}">${esc(k || "-")} ${esc(n)}</button>`).join("");
     const sel = $("#status");
     const keep = S.status;
     sel.innerHTML = '<option value="">Any</option>' + Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join("") +
@@ -96,7 +98,7 @@
     document.querySelectorAll("#rows tr").forEach((tr) => tr.classList.toggle("sel", tr.dataset.id === String(id)));
     const box = $("#detail");
     box.classList.remove("hidden"); $(".v-cols").classList.add("open");
-    box.innerHTML = '<p class="muted small">Loading...</p>';
+    box.innerHTML = '<p class="muted small">Loading…</p>';
     try {
       const r = await api(`/api/passed/${id}`);
       box.innerHTML = `<div class="card-head"><h2>Vehicle #${esc(r.track_id)}</h2><span class="spacer"></span>
@@ -104,17 +106,17 @@
         ${r.thumb_url ? `<img class="v-detail-img" alt="" src="${esc(r.thumb_url)}">` : ""}
         <table class="kv"><tbody>
           <tr><th>Camera</th><td>${esc(r.camera_name || "")}${r.camera_location ? " - " + esc(r.camera_location) : ""}</td></tr>
-          <tr><th>Run</th><td>${esc(r.run_id ?? "")}</td></tr>
+          <tr><th>Analysis</th><td>${esc(r.run_id ?? "")}</td></tr>
           <tr><th>Class / colour</th><td>${esc(r.cls)} / ${colour(r.colour) || "-"}${r.look_vlm ? ` / ${esc(r.look_vlm)}` : ""}</td></tr>
           <tr><th>Plate</th><td>${plateCell(r)}${r.plate_px ? `<div class="muted small">widest plate ${esc(r.plate_px)} px, confidence ${esc(r.plate_conf ?? "")}</div>` : ""}</td></tr>
           <tr><th>First seen</th><td>${seen(r.first_wall, r.first_video_t)}</td></tr>
           <tr><th>Last seen</th><td>${seen(r.last_wall, r.last_video_t)}</td></tr>
-          <tr><th>Global id</th><td>${gidLink(r.global_id)}</td></tr></tbody></table>
+          <tr><th>Cross-camera ID</th><td>${gidLink(r.global_id)}</td></tr></tbody></table>
         ${r.journey && r.journey.length ? `<h3 class="small" style="margin:12px 0 4px">Journey</h3>` + r.journey.map((j) =>
           `<div class="small">${esc(j.camera_name || "camera " + j.camera_id)} - ${j.t_cross ? esc(new Date(j.t_cross * 1000).toLocaleString()) : ""}</div>`).join("") : ""}
         <div class="card-head" style="margin-top:14px"><h3 style="font-size:13px">Look-alikes</h3><span class="spacer"></span>
           <span class="muted small">suggestions only - nothing is linked</span></div>
-        <div id="look" class="muted small">Searching...</div>`;
+        <div id="look" class="muted small">Searching…</div>`;
       $("#d-close").onclick = closeDetail;
       loadLookalikes(id);
     } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
@@ -140,9 +142,9 @@
 
   async function findAnywhere(extra = {}) {
     const params = { q: S.q, ...extra };
-    if (!params.q && !params.gid) { toast("Type a plate, a class, a colour or g12 to look for"); return; }
+    if (!params.q && !params.gid) { toast("Type a plate, a class or a colour in the search box first (or g12 for cross-camera ID 12)."); $("#q").focus(); return; }
     const card = $("#found-card"), out = $("#found");
-    card.classList.remove("hidden"); out.innerHTML = '<p class="muted small">Searching every camera...</p>';
+    card.classList.remove("hidden"); out.innerHTML = '<p class="muted small">Searching every camera…</p>';
     try {
       const d = await api("/api/passed/find?" + qs(params));
       out.innerHTML = d.items.length ? d.items.map((i) => `<div class="v-found">
@@ -165,13 +167,18 @@
   $("#next").onclick = () => { S.offset += PAGE; load(); };
   $("#rows").onclick = (e) => {
     const g = e.target.closest("a.gid");
-    if (g) { e.stopPropagation(); findAnywhere({ gid: g.dataset.gid, q: "" }); return; }
+    if (g) { e.preventDefault(); e.stopPropagation(); findAnywhere({ gid: g.dataset.gid, q: "" }); return; }
     const tr = e.target.closest("tr[data-id]");
     if (tr) openDetail(+tr.dataset.id);
   };
+  // A row opens with Enter or Space too (each row is focusable).
+  $("#rows").addEventListener("keydown", (e) => {
+    const tr = e.target.closest("tr[data-id]");
+    if (tr && e.target === tr && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openDetail(+tr.dataset.id); }
+  });
   document.addEventListener("click", (e) => {
     const g = e.target.closest("#detail a.gid, #found a.gid");
-    if (g) findAnywhere({ gid: g.dataset.gid, q: "" });
+    if (g) { e.preventDefault(); findAnywhere({ gid: g.dataset.gid, q: "" }); }
     const chip = e.target.closest("#status-chips button");
     if (chip) { S.status = S.status === chip.dataset.status ? "" : chip.dataset.status; S.offset = 0; load(); }
   });

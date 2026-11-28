@@ -14,19 +14,33 @@
       init.headers["content-type"] = "application/json";
       init.body = JSON.stringify(opts.body);
     }
-    const res = await fetch(path, init);
+    let res;
+    try { res = await fetch(path, init); }
+    catch (e) { throw new Error("Could not reach the server. Check your internet connection, then try again."); }
     if (res.status === 401) {          // the session ended or never existed
       location.href = "/login";
       throw new Error("Sign in to continue");
     }
     if (!res.ok) {
-      let msg = res.statusText;
+      let msg = "";
       try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) { /* not json */ }
-      throw new Error(msg);
+      const err = new Error(msg || httpProblem(res.status));
+      err.status = res.status;
+      throw err;
     }
     const ct = res.headers.get("content-type") || "";
     if (ct.includes("application/json")) return res.json();
     return res.blob();
+  }
+
+  // When the server gives no reason of its own: what the status means for the person, and what to do next.
+  function httpProblem(status) {
+    if (status === 403) return "Your account is not allowed to do this. Ask an administrator if you need it.";
+    if (status === 404) return "Not found: it may have been deleted. Reload the page to see the current list.";
+    if (status === 413) return "The file is too large for the server to accept.";
+    if (status === 429) return "Too many requests at once. Wait a minute, then try again.";
+    if (status >= 500) return `The server had a problem (error ${status}). Try again in a minute; if it keeps happening, tell an administrator.`;
+    return `The request was refused (error ${status}). Reload the page and try again.`;
   }
 
   const ICON = {
@@ -47,9 +61,12 @@
     expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
     brain: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4a3 3 0 00-3 3 3 3 0 00-1 5.8V15a3 3 0 003 3 2 2 0 004 0V6a2 2 0 00-3-2z"/><path d="M15 4a3 3 0 013 3 3 3 0 011 5.8V15a3 3 0 01-3 3 2 2 0 01-4 0"/></svg>',
   };
+  for (const k in ICON) ICON[k] = ICON[k].replace("<svg", '<svg aria-hidden="true" focusable="false"');
   // Short names for the violation types (the full titles come from the server).
   const VSHORT = { V1: "Bus stopping", V2: "Speeding", V3: "Kerb parking", V4: "Wrong side", V5: "Solid line", V6: "No helmet", V7: "Lane blocking", V8: "Banned vehicle", V9: "Bus lane", V10: "Erratic", V11: "Near-collision" };
-  const vcode = (c) => `<span class="code" data-v="${esc(c)}">${esc(c)}</span>`;
+  const vcode = (c) => `<span class="code" data-v="${esc(c)}"${VSHORT[c] ? ` title="${esc(VSHORT[c])}"` : ""}>${esc(c)}</span>`;
+  // The code with its name beside it, for places that would otherwise show the bare code.
+  const vlabel = (c, title) => `${vcode(c)} <span class="vname">${esc(VSHORT[c] || title || "")}</span>`;
   // Codes the project report keeps out of enforcement (speed): detected, reviewed and shown here, never cited.
   // The server decides and refuses; this only settles what the page offers.
   const isAdvisory = (c) => ((state.meta && state.meta.advisory_codes) || []).includes(c);
@@ -133,7 +150,7 @@
   const QNAMES = { queue_m: "Queue", speed_kph: "Mean speed", occupancy: "Occupancy", density: "Density", wait_s: "Waiting time" };
   // V10 / V11 start as candidates from motion measurements; the vision-language model decides whether they are real.
   const isCandidate = (v) => { const d = v.details || {}; return d.decided_by === "vlm" || !!d.needs_review; };
-  const candidateChip = (v) => (isCandidate(v) ? ' <span class="chip candidate" title="Found from motion measurements alone. Press Explain: the vision-language model decides whether it is real.">candidate — the VLM decides</span>' : "");
+  const candidateChip = (v) => (isCandidate(v) ? ' <span class="chip candidate" title="Found from how the vehicle moved, not yet from the pictures. Press Run AI check: it looks at the photographs and says whether it is real.">unconfirmed: AI check needed</span>' : "");
   // Priority for the operator (surveillance/impact.py): a band from the measured impact, history only moves it inside the band.
   function prioChip(v) {
     const p = v.priority, i = v.impact;
@@ -143,22 +160,82 @@
     return `<span class="chip prio ${esc(p.severity)}" title="${esc(p.reason)}">${esc(p.severity[0].toUpperCase() + p.severity.slice(1))} ${Math.round(p.priority)}${scored ? "" : " · rule only"}</span>`;
   }
 
+  // The AI check of a case (surveillance/vlm_review.py; staff see it as "AI check", the data still says "qwen_review")
+  // is kept in v.vlm. It is advice for the police: verdict, confidence, a note for them, an explanation for the driver
+  // and where the case was routed.
+  const qwenOf = (v) => (v.vlm && v.vlm.source === "qwen_review" ? v.vlm : null);
+  const QWEN_VERDICT = { violation: ["ok", "likely a violation"], unsure: ["warn", "not sure"], not_violation: ["bad", "probably not a violation"] };
+  const QWEN_ROUTE = { auto_issued: ["ok", "Citation issued automatically"], police: ["warn", "Waiting for the police"],
+                       police_not_violation: ["warn", "Police: the AI check thinks it is not a violation"] };
+  function qwenChip(v) {
+    const x = qwenOf(v);
+    if (!x) return "";
+    if (x.error) return `<span class="chip warn" title="${esc(x.error)}">AI check: no answer</span>`;
+    const [cls, label] = QWEN_VERDICT[x.verdict] || QWEN_VERDICT.unsure;
+    return `<span class="chip ${cls}" title="The AI check is advice only. ${esc(x.police_note || "")}">AI check: ${label} ${Math.round((x.confidence || 0) * 100)}%</span>`;
+  }
+  // How sure, in words: the percentage stays in the detailed notes.
+  const sureWord = (c) => (c >= 0.8 ? "high confidence" : c >= 0.5 ? "medium confidence" : "low confidence");
+  // One plain line for the review screen: what the AI check (either kind) made of the case. [box class, text]
+  function aiLine(v) {
+    if (v.vlm_status === "pending") return ["pending", "AI check: looking at the photos now…"];
+    const x = v.vlm;
+    if (!x) return ["", "AI check: not run for this case yet. Press Run AI check above, or decide from the photos."];
+    if (x.source === "qwen_review") {
+      if (x.error) return ["warn", "AI check: no answer for this case. Decide from the photos."];
+      const [cls] = QWEN_VERDICT[x.verdict] || QWEN_VERDICT.unsure;
+      const words = { violation: "likely a violation", not_violation: "probably not a violation" }[x.verdict] || "not sure";
+      return [cls, `AI check: ${words}${x.verdict in { violation: 1, not_violation: 1 } ? ` (${sureWord(x.confidence || 0)})` : ""}`];
+    }
+    if (!x.ok) return ["warn", "AI check: could not look at this case. Decide from the photos."];
+    if (x.decided_by === "prescreen" || x.decided_by === "screen") return ["warn", "AI check: only a quick screen, no full check. Look at the photos yourself."];
+    const words = { supported: ["ok", "likely a violation"], contradicted: ["bad", "probably not a violation"] }[x.assessment];
+    return words ? [words[0], `AI check: ${words[1]} (${sureWord(x.confidence || 0)})`] : ["warn", "AI check: not sure"];
+  }
+  function qwenBlock(x) {
+    const [cls, label] = QWEN_VERDICT[x.verdict] || QWEN_VERDICT.unsure;
+    const route = QWEN_ROUTE[x.route];
+    const part = (name, text) => (text ? `<div class="vlm-part"><span>${name}</span><p>${esc(text)}</p></div>` : "");
+    return `<div class="vlm-box ${x.error ? "warn" : cls}">
+      <div class="vlm-head">${ICON.brain}<b>AI check: ${x.error ? "no answer" : label}</b>
+        ${x.error ? "" : `<span class="vlm-conf">confidence ${Math.round((x.confidence || 0) * 100)}%</span>`}
+        <span class="spacer"></span>${route ? `<span class="chip ${route[0]}">${esc(route[1])}</span>` : ""}</div>
+      ${x.error ? `<div class="vlm-overruled">${esc(x.error)}</div>` : ""}
+      ${part("For the police", x.police_note)}
+      ${part("Told to the driver", x.driver_explanation)}
+      ${x.route_reason ? part("Why this route", x.route_reason) : ""}
+      <div class="small muted vlm-foot">AI check${x.model ? ` (model: ${esc(x.model)})` : ""} · ${x.reviewed_at ? esc(x.reviewed_at.replace("T", " ")) + " · " : ""}Written by an AI model from the photographs.
+        It is advice only: nothing is dropped because of it, and a police officer can confirm or reject any case.</div></div>`;
+  }
+
   function toast(msg, kind = "", onclick = null, ms = 5000) {
     const t = document.createElement("div");
     t.className = "toast " + kind;
-    t.innerHTML = msg;
+    t.innerHTML = `<button type="button" class="toast-close" aria-label="Dismiss">×</button>${msg}`;
+    t.querySelector(".toast-close").addEventListener("click", (e) => { e.stopPropagation(); t.remove(); });
     if (onclick) t.addEventListener("click", () => { onclick(); t.remove(); });
     $("#toasts").appendChild(t);
-    setTimeout(() => t.remove(), ms);
+    setTimeout(() => t.remove(), kind === "error" ? Math.max(ms, 10000) : ms);   // an error needs time to be read
+    return t;
   }
+  let undoToast = null;      // the one "Case … confirmed. [Undo]" on screen; a newer decision replaces it
   const fail = (e) => toast(esc(e.message || e), "error");
 
+  let modalSeq = 0;
   function modal(html, cls = "", onClose = null) {
     const back = document.createElement("div");
+    const opener = document.activeElement;
     back.className = "modal-back";
-    back.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true">${html}</div>`;
+    back.innerHTML = `<div class="modal ${cls}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+    const box = back.firstElementChild, head = box.querySelector("h2");
+    if (head) { head.id = head.id || `modal-title-${++modalSeq}`; box.setAttribute("aria-labelledby", head.id); }
+    $$("[data-close]", back).forEach((b) => { if (!b.textContent.trim()) b.setAttribute("aria-label", "Close"); });
     document.body.appendChild(back);
-    const close = () => { back.remove(); document.removeEventListener("keydown", onKey); if (onClose) onClose(); };
+    box.focus();
+    const close = () => {
+      back.remove(); document.removeEventListener("keydown", onKey); if (onClose) onClose();
+      if (opener && opener.isConnected && opener.focus) opener.focus();
+    };
     const onKey = (e) => { if (e.key === "Escape") close(); };
     document.addEventListener("keydown", onKey);
     back.addEventListener("mousedown", (e) => { if (e.target === back) close(); });
@@ -170,7 +247,7 @@
     return new Promise((resolve) => {
       let answer = false;
       const m = modal(`<div class="modal-head"><h2>Are you sure?</h2></div><p class="secondary">${text}</p>
-        <div class="row" style="justify-content:flex-end"><button class="btn" data-close>Cancel</button><button class="btn bad" id="ok">${esc(okLabel)}</button></div>`,
+        <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="ok">${esc(okLabel)}</button></div>`,
         "", () => resolve(answer));
       $("#ok", m.el).onclick = () => { answer = true; m.close(); };
     });
@@ -181,13 +258,16 @@
   // Hiding a control is a courtesy to the user, not a security measure: the server refuses the request
   // regardless of what the page chose to draw.
   const isAdmin = () => state.me && state.me.role === "admin";
+  // ANALYSIS_BACKEND=runpod: videos are analysed on the GPU service (web/gpu.js), so the controls that start, stop or
+  // set up a camera on this machine are not offered. The server answers 410 to them anyway.
+  const gpuMode = () => !!(state.meta && state.meta.analysis_backend === "runpod");
   const listeners = new Set(); // page-level handlers for live messages
 
   function connectEvents() {
     const es = new EventSource("/api/events");
     state.sse = es;
     es.onopen = () => { $("#sse-dot").classList.add("on"); $("#sse-text").textContent = "Live updates on"; };
-    es.onerror = () => { $("#sse-dot").classList.remove("on"); $("#sse-text").textContent = "Reconnecting..."; };
+    es.onerror = () => { $("#sse-dot").classList.remove("on"); $("#sse-text").textContent = "Live updates paused, reconnecting…"; };
     es.onmessage = (e) => {
       const msg = JSON.parse(e.data);
       if (msg.type === "violation") {
@@ -268,7 +348,12 @@
     const main = $("#main");
     main.innerHTML = "";
     const name = parts[0] || "dashboard";
-    $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === (name === "camera" ? "cameras" : name)));
+    document.body.dataset.page = name;
+    $$("#nav a").forEach((a) => {
+      const on = a.dataset.route === (name === "camera" ? "cameras" : name);
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
     try {
       if (name === "dashboard") await pageDashboard(main);
       else if (name === "cameras") await pageCameras(main);
@@ -282,9 +367,12 @@
       else if (name === "vehicles") await pageVehicles(main, parts[1] ? +parts[1] : null);
       else if (name === "admin") await pageAdmin(main);
       else if (name === "stats") await pageStats(main);
-      else main.innerHTML = `<div class="empty">Page not found</div>`;
+      else main.innerHTML = `<div class="empty">This page does not exist. <a href="#/">Go to the dashboard</a></div>`;
     } catch (e) {
-      main.innerHTML = `<div class="card errors">Could not load this page: ${esc(e.message)}</div>`;
+      main.innerHTML = `<div class="card errors">Could not load this page: ${esc(e.message)}
+        <div style="margin-top:10px"><button class="btn small" type="button" id="retry-page">Try again</button></div></div>`;
+      const again = $("#retry-page");
+      if (again) again.onclick = () => route();
     }
   }
 
@@ -296,7 +384,8 @@
     const live = st && ["running", "starting", "reconnecting"].includes(st.state);
     const learn = isLearning(st);
     const L = learn ? st.learning : null;
-    const idleText = learn ? `Learning the road layout from traffic…<br><span class="small">${esc(L.message || "")}</span>`
+    const idleText = gpuMode() ? "Analysed on the GPU service"
+      : learn ? `Learning the road layout from traffic…<br><span class="small">${esc(L.message || "")}</span>`
       : cam.zones_ready ? (st && st.state === "done" ? "Analysis finished" : "Not running")
       : "Set up the road zones to start: learn them automatically or draw them";
     const inner = live
@@ -312,7 +401,7 @@
   function camStatsText(cam, st) {
     if (isLearning(st)) return st.learning.message || "Learning the zones";
     if (st && st.learning && st.learning.state === "error" && !cam.zones_ready) return "Automatic zones failed: " + st.learning.message;
-    if (!st || st.state === "idle") return cam.kind === "file" ? "Video file" : "Live camera";
+    if (!st || st.state === "idle") return gpuMode() ? "Video analysed on the GPU" : cam.kind === "file" ? "Video file" : "Live camera";
     const parts = [];
     if (st.fps) parts.push(`${st.fps} FPS`);
     if (st.speed_x) parts.push(`${st.speed_x}× real time`);
@@ -323,6 +412,7 @@
     return parts.join(" · ");
   }
   function camButtons(cam, st) {
+    if (gpuMode()) return "";
     const running = st && ["running", "starting", "reconnecting"].includes(st.state);
     if (isLearning(st)) return isAdmin() ? `<button class="btn small" data-act="cancel-learn" data-id="${cam.id}">${ICON.stop}Cancel learning</button>` : "";
     const startLabel = cam.kind === "file" ? (st && st.state === "done" ? "Analyse again" : "Analyse video") : "Start live";
@@ -338,7 +428,7 @@
   }
   async function camAction(act, id) {
     try {
-      if (act === "start") { await api(`/api/cameras/${id}/start`, { method: "POST" }); toast("Starting camera...", "ok", null, 2500); }
+      if (act === "start") { await api(`/api/cameras/${id}/start`, { method: "POST" }); toast("Starting the camera…", "ok", null, 2500); }
       if (act === "stop") { await api(`/api/cameras/${id}/stop`, { method: "POST" }); }
       if (act === "learn") {
         await api(`/api/cameras/${id}/auto-zones`, { method: "POST", body: { apply: true, start: true } });
@@ -395,11 +485,11 @@
 
   function feedItem(v, isNew) {
     const n = 1 + (v.crop ? 1 : 0) + (v.evidence || []).length + (v.clip ? 1 : 0) + (v.plate_img ? 1 : 0);
-    return `<div class="feed-item${isNew ? " new" : ""}" data-vid="${v.id}" data-code="${esc(v.code)}">
-      <img src="${media(v.crop || v.snapshot)}" alt="" loading="lazy">
+    return `<a class="feed-item${isNew ? " new" : ""}" href="#/review/${v.id}" data-vid="${v.id}" data-code="${esc(v.code)}">
+      <img src="${media(v.crop || v.snapshot)}" alt="" loading="lazy" width="76" height="56">
       <div class="feed-body"><div class="t">${vcode(v.code)} ${esc(v.title)}${statusBadge(v.status)}</div>
       <div class="m">${esc(v.cls)} · ${esc(summary(v))} ${plateChip(v)}${candidateChip(v)}</div>
-      <div class="m">${ICON.pin.replace("<svg", '<svg class="i"')}${esc(v.camera_name)} · ${esc(when(v))} · ${n} evidence</div></div></div>`;
+      <div class="m">${ICON.pin.replace("<svg", '<svg class="i"')}${esc(v.camera_name)} · ${esc(when(v))} · ${n} picture${n === 1 ? "" : "s"} &amp; clips</div></div></a>`;
   }
 
   // ------------------------------------------------------------------ live traffic state (surveillance/traffic_state.py)
@@ -455,11 +545,11 @@
     const plates = recent.items.filter((v) => v.plate_status === "read" || v.plate_status === "partial").length;
     main.innerHTML = `
       <div class="page-head"><div><h1>Control room</h1><p>Live cameras, recorded videos and violations as they are detected</p></div>
-        <span class="spacer"></span><a class="btn" href="#/review">${ICON.check}Review queue</a>${isAdmin() ? `<a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add camera</a>` : ""}</div>
+        <span class="spacer"></span><a class="btn" href="#/review">${ICON.check}Review queue</a>${isAdmin() && !gpuMode() ? `<a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add camera</a>` : ""}</div>
       <div class="tiles">
         <div class="tile"><div class="label">Detected in the last 24 h</div><div class="value" id="k-today">${todayN}</div><div class="sub">excluding rejected</div></div>
         <div class="tile accent-warn"><div class="label">Waiting for review</div><div class="value" id="k-pending">${byStatus.pending || 0}</div><div class="sub"><a href="#/review">Open review queue</a></div></div>
-        <div class="tile"><div class="label">Cameras online</div><div class="value"><span id="k-running">0</span><span class="of"> / ${cams.length}</span></div><div class="sub" id="k-run-sub">none running</div></div>
+        ${gpuMode() ? "" : `<div class="tile"><div class="label">Cameras online</div><div class="value"><span id="k-running">0</span><span class="of"> / ${cams.length}</span></div><div class="sub" id="k-run-sub">none running</div></div>`}
         <div class="tile"><div class="label">Plates read (latest 40)</div><div class="value">${plates}</div><div class="sub">others: identify from images</div></div>
         <div class="tile"><div class="label">Confirmed by reviewers</div><div class="value">${precision}</div><div class="sub">${reviewed} reviewed cases</div></div>
       </div>
@@ -470,8 +560,9 @@
           <div class="vt-num"><b data-vt-all="${r.code}">${allBy[r.code] || 0}</b><span class="muted small"> · <span data-vt-today="${r.code}">${todayBy[r.code] || 0}</span> today</span></div>
           <div class="vt-cov small ${cv.on ? "muted" : "warn"}">${esc(cv.text)}</div></a>`;
       }).join("")}</div>
-      <div class="dash">
-        <div class="cams" id="cams">${cams.length ? cams.map((c) => `
+      ${gpuMode() ? '<div id="gpu-root" style="margin-bottom:18px"></div>' : ""}
+      <div class="dash"${gpuMode() ? ' style="grid-template-columns:minmax(0,1fr)"' : ""}>
+        ${gpuMode() ? "" : `<div class="cams" id="cams">${cams.length ? cams.map((c) => `
           <div class="cam-tile">${camView(c, c.status)}
             <div class="cam-meta"><div class="cam-title"><a class="name" href="#/camera/${c.id}" data-cam-name="${c.id}">${esc(c.name)}</a>
                 ${isAdmin() ? `<button class="btn ghost small" data-edit="${c.id}" title="Change the camera's name and location">${ICON.edit}Edit name &amp; location</button>` : ""}
@@ -481,39 +572,47 @@
               <div class="stats" data-cam-stats="${c.id}">${esc(camStatsText(c, c.status))}</div></div>
             <div class="traffic-strip hidden" data-traffic="${c.id}" data-hide="1"></div></div>`).join("")
           : `<div class="card empty">${ICON.cam}<br>No cameras yet.${isAdmin() ? `<br><br><a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add a camera or video</a>` : "<br>An administrator adds them."}</div>`}
-        </div>
+        </div>`}
         <div class="card feed-card"><div class="card-head"><h2>Live alerts</h2><span class="live-dot"></span><span class="spacer"></span><a class="small" href="#/review">Review all</a></div>
-          <div class="chips" id="feed-filter"><button class="on" data-f="">All</button>${rules.map((r) => `<button data-f="${r.code}">${r.code}</button>`).join("")}</div>
-          <div class="feed" id="feed">${recent.items.length ? recent.items.map((v) => feedItem(v)).join("") : `<div class="empty">Violations appear here the moment they are detected.</div>`}</div></div>
+          <div class="chips" id="feed-filter" role="group" aria-label="Show alerts of one type"><button type="button" class="on" data-f="" aria-pressed="true">All</button>${rules.map((r) => `<button type="button" data-f="${r.code}" aria-pressed="false" title="${esc(r.title)}">${r.code} · ${esc(VSHORT[r.code] || r.title)}</button>`).join("")}</div>
+          <div class="feed" id="feed">${recent.items.length ? recent.items.map((v) => feedItem(v)).join("") : `<div class="empty">No violations yet. They appear here the moment a camera or video detects one.</div>`}</div></div>
       </div>`;
-    bindCamButtons($("#cams"));
-    $("#cams").addEventListener("click", (e) => {
-      const b = e.target.closest("[data-edit]");
-      if (!b) return;
-      const cam = cams.find((c) => c.id === +b.dataset.edit);
-      editCameraModal(cam, (upd) => {
-        Object.assign(cam, { name: upd.name, location: upd.location, source: upd.source });
-        $(`[data-cam-name="${cam.id}"]`).textContent = upd.name;
-        $(`[data-cam-loc="${cam.id}"]`).innerHTML = ICON.pin.replace("<svg", '<svg class="i"') + esc(upd.location || "No location set");
+    if (gpuMode()) window.Gpu.render($("#gpu-root"), App);
+    else {
+      bindCamButtons($("#cams"));
+      $("#cams").addEventListener("click", (e) => {
+        const b = e.target.closest("[data-edit]");
+        if (!b) return;
+        const cam = cams.find((c) => c.id === +b.dataset.edit);
+        editCameraModal(cam, (upd) => {
+          Object.assign(cam, { name: upd.name, location: upd.location, source: upd.source });
+          $(`[data-cam-name="${cam.id}"]`).textContent = upd.name;
+          $(`[data-cam-loc="${cam.id}"]`).innerHTML = ICON.pin.replace("<svg", '<svg class="i"') + esc(upd.location || "No location set");
+        });
       });
-    });
+    }
     let filter = "";
     const applyFilter = () => $$("#feed .feed-item").forEach((it) => it.classList.toggle("hidden", !!filter && it.dataset.code !== filter));
     $("#feed-filter").onclick = (e) => {
       const b = e.target.closest("[data-f]");
       if (!b) return;
       filter = b.dataset.f;
-      $$("#feed-filter button").forEach((x) => x.classList.toggle("on", x === b));
+      $$("#feed-filter button").forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
       applyFilter();
     };
-    $("#feed").addEventListener("click", (e) => { const it = e.target.closest("[data-vid]"); if (it) go(`#/review/${it.dataset.vid}`); });
-    watchTraffic(drawTraffic);
-    pollStatus((status) => {
-      updateCamViews(cams, status);
-      const running = cams.filter((c) => status[c.id] && ["running", "starting", "reconnecting"].includes(status[c.id].state));
-      $("#k-running").textContent = running.length;
-      $("#k-run-sub").textContent = running.length ? running.map((c) => c.name).join(", ") : "none running";
+    $("#feed").addEventListener("click", (e) => {
+      const it = e.target.closest("[data-vid]");
+      if (it && !(e.metaKey || e.ctrlKey || e.shiftKey)) { e.preventDefault(); go(`#/review/${it.dataset.vid}`); }
     });
+    if (!gpuMode()) {
+      watchTraffic(drawTraffic);
+      pollStatus((status) => {
+        updateCamViews(cams, status);
+        const running = cams.filter((c) => status[c.id] && ["running", "starting", "reconnecting"].includes(status[c.id].state));
+        $("#k-running").textContent = running.length;
+        $("#k-run-sub").textContent = running.length ? running.map((c) => c.name).join(", ") : "none running";
+      });
+    }
     listeners.add((msg) => {
       if (msg.type !== "violation") return;
       const feed = $("#feed");
@@ -536,18 +635,18 @@
   async function pageCameras(main) {
     const cams = await api("/api/cameras");
     main.innerHTML = `
-      <div class="page-head"><div><h1>Cameras</h1><p>Each camera position has its own road zones. Recorded videos are analysed completely; live cameras in real time.</p></div>
-        <span class="spacer"></span>${isAdmin() ? `<button class="btn primary" id="add">${ICON.plus}Add camera</button>` : ""}</div>
+      <div class="page-head"><div><h1>Cameras</h1><p>${gpuMode() ? "Every video sent to the GPU service is a camera position of its own. Send a new video from the Dashboard." : "Each camera position has its own road zones. Recorded videos are analysed completely; live cameras in real time."}</p></div>
+        <span class="spacer"></span>${gpuMode() ? `<a class="btn primary" href="#/">${ICON.plus}Analyse a video (GPU)</a>` : isAdmin() ? `<button class="btn primary" id="add">${ICON.plus}Add camera</button>` : ""}</div>
       <div class="card flush">${cams.length ? `<table class="list"><tr><th>Camera</th><th>Source</th><th>Zones</th><th>Status</th><th>Violations</th><th></th></tr>
         ${cams.map((c) => `<tr>
           <td><a href="#/camera/${c.id}"><b>${esc(c.name)}</b></a><div class="small muted">${esc(c.location || "No location set")}</div></td>
           <td><span class="chip">${c.kind === "file" ? "Video file" : "Live"}</span><div class="small muted" title="${esc(c.source)}">${esc(c.source.length > 46 ? "…" + c.source.slice(-45) : c.source)}</div></td>
-          <td>${c.zones_ready ? `v${c.zone_version} <span class="chip">${c.zone_mode === "auto" ? "automatic" : "manual"}</span>` : isLearning(c.status) ? '<span class="chip learning">learning…</span>' : (isAdmin() ? `<a href="#/camera/${c.id}/zones">Set up zones</a>` : '<span class="muted">not set up</span>')}</td>
+          <td>${gpuMode() ? '<span class="muted">not needed</span>' : c.zones_ready ? `v${c.zone_version} <span class="chip">${c.zone_mode === "auto" ? "automatic" : "manual"}</span>` : isLearning(c.status) ? '<span class="chip learning">learning…</span>' : (isAdmin() ? `<a href="#/camera/${c.id}/zones">Set up zones</a>` : '<span class="muted">not set up</span>')}</td>
           <td data-state-of="${c.id}">${stateChip(c.status)}</td>
           <td class="mono">${c.total}${c.pending ? ` <span class="small muted">(${c.pending} pending)</span>` : ""}</td>
           <td><div class="row" style="justify-content:flex-end"><span class="row" data-cam-btns="${c.id}">${camButtons(c, c.status)}</span>
             ${isAdmin() ? `<button class="btn small ghost" data-edit="${c.id}" title="Rename / edit camera position">${ICON.edit}Edit</button>
-            <button class="btn small ghost danger" data-del="${c.id}" title="Delete camera">${ICON.trash}</button>` : ""}</div></td></tr>`).join("")}</table>`
+            <button class="btn small ghost danger" data-del="${c.id}" title="Delete camera" aria-label="Delete camera ${esc(c.name)}">${ICON.trash}</button>` : ""}</div></td></tr>`).join("")}</table>`
         : `<div class="empty">${ICON.cam}<br>No cameras yet. Add a recorded video or a live phone camera to begin.</div>`}</div>`;
     if ($("#add")) $("#add").onclick = () => addCameraModal();
     bindCamButtons(main);
@@ -569,7 +668,7 @@
       const key = (st ? st.state : "idle") + (isLearning(st) ? "-learn" : "") + (zonesReady(c, st) ? "-z" : "");
       if (btns && btns.dataset.state !== key) { btns.innerHTML = camButtons(c, st); btns.dataset.state = key; }
     }));
-    if (isAdmin() && location.hash.includes("add=1")) { history.replaceState(null, "", "#/cameras"); addCameraModal(); }
+    if (isAdmin() && !gpuMode() && location.hash.includes("add=1")) { history.replaceState(null, "", "#/cameras"); addCameraModal(); }
   }
 
   function addCameraModal() {
@@ -629,7 +728,7 @@
       $$("[data-pane]", el).forEach((p) => p.classList.toggle("hidden", p.dataset.pane !== tab));
     });
     const preview = async (source, imgBox, msg) => {
-      msg.textContent = "Connecting (up to 10 s)...";
+      msg.textContent = "Connecting (up to 10 s)…";
       try {
         const blob = await api("/api/test-source", { method: "POST", body: { name: "test", source } });
         imgBox.classList.remove("hidden");
@@ -640,7 +739,7 @@
     };
     $("#test-url", el).onclick = () => preview($("#c-url", el).value.trim(), $("#url-prev", el), $("#test-msg", el));
     $("#find-dev", el).onclick = async () => {
-      $("#dev-msg", el).textContent = "Looking for cameras...";
+      $("#dev-msg", el).textContent = "Looking for cameras…";
       try {
         const devs = await api("/api/devices");
         $("#dev-msg", el).textContent = devs.length ? `${devs.length} found – pick the iPhone (usually not camera 0, the built-in one)` : "No cameras found";
@@ -655,8 +754,9 @@
       const location = $("#c-loc", el).value.trim();
       const err = $("#c-err", el);
       err.textContent = "";
-      const btn = $("#c-save", el);
+      const btn = $("#c-save", el), label = btn.textContent;
       btn.disabled = true;
+      btn.textContent = "Adding…";
       try {
         let cam;
         if (tab === "file") {
@@ -665,15 +765,15 @@
           if (file) cam = await upload(file, name, location, start, $("#up-prog", el), zoneMode);
           else {
             const path = $("#c-path", el).value.trim().replace(/^['"]|['"]$/g, "");
-            if (!path) throw new Error("Enter a file path or choose a file to upload");
+            if (!path) throw new Error("Enter the path of a video file on this computer, or choose a file to upload.");
             cam = await api("/api/cameras", { method: "POST", body: { name, location, source: path, start_time: start, zone_mode: zoneMode } });
           }
         } else if (tab === "phone") {
           const url = $("#c-url", el).value.trim();
-          if (!url) throw new Error("Enter the stream address");
+          if (!url) throw new Error("Enter the stream address shown by the camera app, e.g. http://192.168.0.105:8080/video");
           cam = await api("/api/cameras", { method: "POST", body: { name, location, source: url, zone_mode: zoneMode } });
         } else {
-          if (deviceSource == null) throw new Error("Find and select a camera first");
+          if (deviceSource == null) throw new Error("Press Find cameras, then pick one from the list.");
           cam = await api("/api/cameras", { method: "POST", body: { name, location, source: String(deviceSource), zone_mode: zoneMode } });
         }
         m.close();
@@ -684,7 +784,7 @@
           toast(`Added <b>${esc(cam.name)}</b>. Now mark the road zones.`, "ok");
           go(`#/camera/${cam.id}/zones`);
         }
-      } catch (e) { err.textContent = e.message; btn.disabled = false; }
+      } catch (e) { err.textContent = e.message; btn.disabled = false; btn.textContent = label; }
     };
   }
 
@@ -788,14 +888,14 @@
       body = `<div class="small">${esc(L.message || "Learning…")}</div>
         <div class="progress learn" style="margin:8px 0"><div style="width:${((L.progress || 0) * 100).toFixed(1)}%"></div></div>
         <div class="small muted">${L.moving_vehicles || 0} moving vehicles seen in ${Math.round(L.seconds || 0)} s (needs about 300 and 90 s).</div>
-        ${isAdmin() ? `<button class="btn small" data-zact="cancel">${ICON.stop}Cancel</button>` : ""}`;
+        ${isAdmin() && !gpuMode() ? `<button class="btn small" data-zact="cancel">${ICON.stop}Cancel</button>` : ""}`;
     } else {
       const err = L && L.state === "error" ? `<div class="errors">Automatic setup failed: ${esc(L.message)}</div>` : "";
       const mode = cam.zones_ready ? `<span class="chip">${cam.zone_mode === "auto" ? "Automatic" : "Manual"}</span> version ${cam.zone_version}` : "Not set up yet";
       body = `<div class="row small">${mode}</div>${err}
         ${cam.zone_mode === "auto" && cam.auto_preview ? `<img class="zone-preview" src="${media(cam.auto_preview)}" data-zoom="${media(cam.auto_preview)}" data-caption="Automatically learned zones" alt="Learned zones">` : ""}
         ${cam.zone_mode === "auto" ? autoReport(cam.auto_report, true) : ""}
-        ${!isAdmin() ? "" : `<div class="row"><button class="btn small ${cam.zones_ready ? "" : "primary"}" data-zact="learn">${ICON.auto}${cam.zones_ready ? "Learn again automatically" : "Learn zones automatically"}</button>
+        ${!isAdmin() || gpuMode() ? "" : `<div class="row"><button class="btn small ${cam.zones_ready ? "" : "primary"}" data-zact="learn">${ICON.auto}${cam.zones_ready ? "Learn again automatically" : "Learn zones automatically"}</button>
           <a class="btn small" href="#/camera/${cam.id}/zones">${ICON.zones}${cam.zones_ready ? "Open zone editor" : "Draw zones manually"}</a></div>`}`;
     }
     return `<div class="card-head"><h2>Road zones</h2></div><div class="stack" style="gap:10px">${body}</div>`;
@@ -817,7 +917,7 @@
           <div class="card flush"><div>${camView(cam, cam.status, true)}</div>
             <div class="cam-meta"><span class="stats" data-cam-stats="${id}">${esc(camStatsText(cam, cam.status))}</span></div></div>
           <div class="card"><div class="card-head"><h2>Violations from this camera</h2><span class="spacer"></span><a class="small" href="#/review?camera=${id}">Review</a></div>
-            <div class="feed" id="feed" style="max-height:none">${recent.items.length ? recent.items.map((v) => feedItem(v)).join("") : '<div class="empty">None yet</div>'}</div></div>
+            <div class="feed" id="feed" style="max-height:none">${recent.items.length ? recent.items.map((v) => feedItem(v)).join("") : '<div class="empty">No violations from this camera yet. They appear here while it runs.</div>'}</div></div>
         </div>
         <div class="stack">
           <div class="card" id="zones-card"></div>
@@ -843,7 +943,7 @@
               <label class="row small"><input type="checkbox" id="realtime" ${s.realtime ? "checked" : ""}> Play at real speed (behave like a live camera)</label>` : ""}
               ${isAdmin() ? '<div class="row"><button class="btn primary small" id="save-set">Save settings</button><span class="small muted" id="set-msg"></span></div>' : '<div class="small muted">Only an administrator can change these settings.</div>'}
             </div></div>
-          <div class="card"><div class="card-head"><h2>Analysis runs</h2></div>${cam.runs.length ? `<table class="list small"><tr><th>Started</th><th>Mode</th><th>Frames</th><th>Result</th></tr>
+          <div class="card"><div class="card-head"><h2>Analysis history</h2></div>${cam.runs.length ? `<table class="list small"><tr><th>Started</th><th>Mode</th><th>Frames</th><th>Result</th></tr>
             ${cam.runs.map((r) => `<tr><td>${esc(r.started_at.replace("T", " "))}</td><td>${esc(r.mode)}</td><td class="mono">${r.frames}</td>
               <td>${esc(r.status)} · <a href="#/review?run=${r.id}">${r.violations}</a></td></tr>`).join("")}</table>` : '<div class="muted small">Not run yet</div>'}</div>
         </div>
@@ -860,7 +960,7 @@
         body.settings.realtime = $("#realtime").checked;
         body.start_time = $("#start").value || "";
       }
-      try { await api(`/api/cameras/${id}`, { method: "PATCH", body }); $("#set-msg").textContent = "Saved – used from the next start"; }
+      try { await api(`/api/cameras/${id}`, { method: "PATCH", body }); $("#set-msg").textContent = "Saved. Used the next time the camera starts."; }
       catch (e) { $("#set-msg").textContent = e.message; }
     };
     if (isAdmin()) $("#clear").onclick = async () => {
@@ -868,7 +968,10 @@
         try { await api(`/api/cameras/${id}/violations`, { method: "DELETE" }); route(); } catch (e) { fail(e); }
       }
     };
-    $("#feed").addEventListener("click", (e) => { const it = e.target.closest("[data-vid]"); if (it) go(`#/review/${it.dataset.vid}`); });
+    $("#feed").addEventListener("click", (e) => {
+      const it = e.target.closest("[data-vid]");
+      if (it && !(e.metaKey || e.ctrlKey || e.shiftKey)) { e.preventDefault(); go(`#/review/${it.dataset.vid}`); }
+    });
     watchTraffic(drawTraffic);
     const renderStatus = (st) => {
       const rows = [["State", STATE_LABEL[st.state] || st.state], ["Detector", st.backend || "–"],
@@ -877,7 +980,7 @@
         ["Vehicles in view", st.tracks ?? "–"], ["Violations this run", st.violations ?? "–"]];
       if (st.embed && (st.embed.queued || st.embed.done || st.embed.waiting)) {
         const e = st.embed;
-        rows.push(["Re-ID", `${e.done} done, ${e.dropped} dropped, ~${e.mean_ms != null ? (e.mean_ms / 1000).toFixed(1) : "?"} s/vehicle`]);
+        rows.push(["Vehicle matching", `${e.done} done, ${e.dropped} dropped, ~${e.mean_ms != null ? (e.mean_ms / 1000).toFixed(1) : "?"} s/vehicle`]);
       }
       if (st.message) rows.push(["Message", st.message]);
       $("#kv").innerHTML = rows.map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(v)}</td></tr>`).join("");
@@ -929,17 +1032,25 @@
   async function pageReview(main, selectId) {
     const q = new URLSearchParams(location.hash.split("?")[1] || "");
     const cams = await api("/api/cameras");
-    const f = { camera_id: q.get("camera") || "", code: q.get("code") || "", status: q.get("run") || q.get("code") || q.get("plate") || selectId ? "" : "pending", run_id: q.get("run") || "", plate: q.get("plate") || "" };
+    // Quick filters over the Qwen review (client side, on the cases loaded). A case Qwen issued is already confirmed.
+    const QF = {
+      police: (v) => v.status === "pending" && !hasLiveCitation(v),
+      notviol: (v) => { const x = qwenOf(v); return !!x && (x.route === "police_not_violation" || (x.verdict === "not_violation" && !x.error)); },
+      auto: (v) => { const x = qwenOf(v); return !!x && x.route === "auto_issued"; },
+    };
+    let qf = QF[q.get("qwen")] ? q.get("qwen") : "";
+    const f = { camera_id: q.get("camera") || "", code: q.get("code") || "", status: q.get("run") || q.get("code") || q.get("plate") || selectId || qf === "auto" ? "" : "pending", run_id: q.get("run") || "", plate: q.get("plate") || "" };
     const codes = Object.values(state.meta.rules).map((r) => [r.code, r.title]).sort();
     main.innerHTML = `
       <div class="page-head"><div><h1>Review</h1><p>Every detection is checked by a person before it becomes a notice. Keys: <kbd>C</kbd> confirm · <kbd>R</kbd> reject · <kbd>↑</kbd><kbd>↓</kbd> move</p></div>
         <span class="spacer"></span><a class="btn" id="export" href="/api/export.csv">${ICON.download}Export CSV</a></div>
       <div class="row" style="margin-bottom:12px">
-        <select id="f-cam"><option value="">All cameras</option>${cams.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
-        <select id="f-code"><option value="">All violation types</option>${codes.map(([c, t]) => `<option value="${c}">${c} ${esc(t)}</option>`).join("")}</select>
-        <span class="seg" id="f-status">${["pending", "confirmed", "rejected", ""].map((s) => `<button data-v="${s}">${s ? s[0].toUpperCase() + s.slice(1) : "All"}</button>`).join("")}</span>
+        <select id="f-cam" aria-label="Camera"><option value="">All cameras</option>${cams.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+        <select id="f-code" aria-label="Violation type"><option value="">All violation types</option>${codes.map(([c, t]) => `<option value="${c}">${c} ${esc(t)}</option>`).join("")}</select>
+        <span class="seg" id="f-status" role="group" aria-label="Review status">${["pending", "confirmed", "rejected", ""].map((s) => `<button data-v="${s}">${s ? s[0].toUpperCase() + s.slice(1) : "All"}</button>`).join("")}</span>
+        <span class="seg" id="f-qwen" role="group" aria-label="AI check result" title="The AI check looks at every case the GPU finds">${[["", "All"], ["police", "Needs police review"], ["notviol", "AI check: not a violation"], ["auto", "Issued by the AI check"]].map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</span>
         <span class="seg" id="f-sort" title="Order of the list">${[["new", "Newest"], ["prio", "Priority"]].map(([v, l]) => `<button data-v="${v}">${l}</button>`).join("")}</span>
-        <input id="f-plate" type="search" placeholder="Search plate (Bangla or e.g. 12-3456)" style="width:250px">
+        <input id="f-plate" type="search" placeholder="Search plate (Bangla or e.g. 12-3456)…" aria-label="Search by number plate" autocomplete="off" spellcheck="false" style="width:250px;max-width:100%">
         <span class="muted small" id="f-count"></span>
       </div>
       <div class="review"><div class="rv-list" id="list"></div><div id="detail"></div></div>`;
@@ -954,23 +1065,33 @@
     const prioKey = (v) => (v.priority ? v.priority.priority + (v.impact && v.impact.meaningful !== false && v.impact.score != null ? 0.05 : 0) : -1);
     const sortItems = () => items.sort(sortBy === "prio" ? (a, b) => prioKey(b) - prioKey(a) || b.id - a.id : (a, b) => b.id - a.id);
     const renderList = () => {
-      $("#list").innerHTML = items.length ? items.map((v) => rvItem(v)).join("") : `<div class="card empty">Nothing ${f.status ? esc(f.status) : ""} here.</div>`;
+      $("#list").innerHTML = items.length ? items.map((v) => rvItem(v)).join("") : `<div class="card empty">${emptyText()}</div>`;
       $$(".rv-item").forEach((el) => el.classList.toggle("sel", !!sel && +el.dataset.vid === sel.id));
     };
-    const setSeg = () => $$("#f-status button").forEach((b) => b.classList.toggle("on", b.dataset.v === f.status));
+    // Why the list is empty, and what to do about it.
+    const emptyText = () => {
+      const filtered = f.camera_id || f.code || f.plate || f.run_id || qf;
+      if (f.status === "pending" && !filtered) return "Nothing is waiting for review. New detections appear here by themselves.";
+      const what = f.status ? `${f.status} cases` : "cases";
+      return `No ${esc(what)} match these filters.<br><span class="small">Choose <b>All</b> above, another camera or type, or clear the plate search.</span>`;
+    };
+    const setSeg = () => $$("#f-status button").forEach((b) => { b.classList.toggle("on", b.dataset.v === f.status); b.setAttribute("aria-pressed", String(b.dataset.v === f.status)); });
     setSeg();
+    const setQf = () => $$("#f-qwen button").forEach((b) => b.classList.toggle("on", b.dataset.v === qf));
+    setQf();
 
     async function load(keepId) {
       const p = new URLSearchParams({ limit: 300 });
       for (const k of ["camera_id", "code", "status", "run_id", "plate"]) if (f[k]) p.set(k, f[k]);
       const r = await api("/api/violations?" + p);
-      items = r.items;
-      $("#f-count").textContent = `${r.total} case${r.total === 1 ? "" : "s"}`;
+      items = qf ? r.items.filter(QF[qf]) : r.items;
+      const total = qf ? items.length : r.total;
+      $("#f-count").textContent = `${total} case${total === 1 ? "" : "s"}`;
       $("#export").href = "/api/export.csv?" + new URLSearchParams(Object.fromEntries(Object.entries({ camera_id: f.camera_id, status: f.status }).filter(([, v]) => v)));
       sortItems();
       renderList();
       let target = items.find((v) => v.id === keepId) || items[0];
-      if (keepId && !items.find((v) => v.id === keepId)) {
+      if (keepId && !qf && !items.find((v) => v.id === keepId)) {
         try { const v = await api(`/api/violations/${keepId}`); items.unshift(v); target = v; sortItems(); renderList(); } catch (e) { /* deleted */ }
       }
       select(target ? target.id : null);
@@ -983,9 +1104,10 @@
     }
 
     function rvItem(v) {
-      return `<div class="rv-item" data-vid="${v.id}"><img src="${media(v.crop || v.snapshot)}" alt="" loading="lazy">
-        <div><div class="small">${vcode(v.code)} <b>${esc(v.cls)}</b> ${statusBadge(v.status)}${citeChip(v)}</div>
+      return `<div class="rv-item" data-vid="${v.id}" role="button" tabindex="0" aria-label="Case TV-${v.id}: ${esc(VSHORT[v.code] || v.title)}, ${esc(v.cls)}, ${esc(v.status)}"><img src="${media(v.crop || v.snapshot)}" alt="" loading="lazy" width="64" height="48">
+        <div><div class="small">${vlabel(v.code, v.title)} · <b>${esc(v.cls)}</b> ${statusBadge(v.status)}${citeChip(v)}</div>
         <div class="small muted">${esc(summary(v))}${candidateChip(v)}</div><div class="small muted">${esc(v.camera_name)} · ${esc(when(v))}</div>
+        <div class="small">${qwenChip(v)}</div>
         <div class="small" data-plate-of="${v.id}">${plateChip(v)}</div><div class="small" data-prio-of="${v.id}">${prioChip(v)}</div></div></div>`;
     }
 
@@ -1037,22 +1159,23 @@
       }
       const x = v.vlm;
       if (!x) return "";
+      if (x.source === "qwen_review") return qwenBlock(x);
       if (!x.ok) {
-        return `<div class="vlm-box bad"><div class="vlm-head">${ICON.brain}<b>Could not explain this case</b></div>
+        return `<div class="vlm-box bad"><div class="vlm-head">${ICON.brain}<b>AI check: could not look at this case</b></div>
           <div class="small muted">${esc(x.error || "unknown error")}</div></div>`;
       }
-      const again = `<button class="btn small" id="vlm-again" title="Ask again">${ICON.auto}Again</button>`;
+      const again = `<button class="btn small" id="vlm-again" title="Run the AI check on this case again">${ICON.auto}Check again</button>`;
       const stages = vlmStages(x);
       // The two-tier cascade: a case that never reached the reasoner must not look like the reasoner's verdict.
       if (x.decided_by === "prescreen" || x.decided_by === "screen") {
         const unavailable = !!x.reasoner_unavailable;
-        const title = x.decided_by === "prescreen" ? "Screened out — no model was asked"
-          : unavailable ? "Reasoner unavailable — not reasoned" : "Screened out by the screening model";
+        const title = x.decided_by === "prescreen" ? "AI check: screened out before any model looked"
+          : unavailable ? "AI check: the full check was not available" : "AI check: screened out by the quick check";
         return `<div class="vlm-box ${unavailable ? "warn" : ""}">
           <div class="vlm-head">${ICON.brain}<b>${esc(title)}</b><span class="spacer"></span>${again}</div>
           <div class="vlm-summary">${esc(x.summary || "")}</div>${stages}
           <div class="small muted vlm-foot">No reasoned verdict exists for this case. ${unavailable
-            ? "Start the reasoning model or free memory, then press Again."
+            ? "Start the reasoning model or free memory, then press Check again."
             : "A screening decision is weaker than a reasoned one: review the photographs yourself."}</div></div>`;
       }
       const verdict = VERDICT[x.assessment] || VERDICT.insufficient;
@@ -1068,9 +1191,9 @@
             ? part("Other cameras", x.other_cameras) : ""}
         ${part("Before", x.pre_event)}${part("The event", x.event)}
         ${part("After", x.aftermath)}${part("Probable cause", x.cause)}${stages}
-        <div class="small muted vlm-foot">${esc(x.model || "model")} · ${esc(x.backend || "")} ·
+        <div class="small muted vlm-foot">AI check (model: ${esc(x.model || "unknown")}${x.backend ? `, ${esc(x.backend)}` : ""}) ·
           ${esc(String(x.seconds || 0))} s · ${esc(String(x.images || 0))} photo(s).
-          Written by a language model from the photographs and the measurements above. Check it against the
+          Written by an AI model from the photographs and the measurements above. Check it against the
           evidence before relying on it; it is not itself evidence.</div></div>`;
     }
 
@@ -1184,6 +1307,35 @@
         <div><span class="tl-dot hot"></span><b>Reported after ${Math.round(d.dwell_s)} s</b><span class="muted small">${esc(when(v))}</span></div></div>`;
     }
 
+    // The officer's own three checks. They guide and never block, and they are not sent anywhere.
+    const CHECKS = [["vehicle", "The marked vehicle is the right one"], ["visible", "The violation is clearly visible"],
+                    ["plate", "The number plate is readable"]];
+    const plateNow = (v) => {
+      const st = v.plate_status || "";
+      if (st === "read" || st === "partial") return `read as <b>${esc(v.plate_text)}</b>${v.plate_text_en ? ` (${esc(v.plate_text_en)})` : ""}`;
+      if (st === "pending") return "the camera is still reading it";
+      if (st === "unreadable") return "the camera could not read it";
+      return "";
+    };
+    function drawAiLine() {
+      const box = $("#ai-line");
+      if (!box || !sel) return;
+      const [cls, text] = aiLine(sel);
+      box.className = "ai-line " + cls;
+      box.innerHTML = `${ICON.brain}<span>${esc(text)}</span>`;
+    }
+    function bindChecks() {
+      const answers = {};
+      $$("#rv-check [data-q]").forEach((b) => b.onclick = () => {
+        answers[b.dataset.q] = b.dataset.a;
+        $$(`#rv-check [data-q="${b.dataset.q}"]`).forEach((x) => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", String(x === b)); });
+        const noes = CHECKS.filter(([k]) => answers[k] === "no").map(([, q]) => `“${q}”`);
+        $("#rv-hint").innerHTML = noes.length
+          ? `You answered <b>No</b> to ${esc(noes.join(" and "))}. <b>Reject</b> may be the right decision; add a short reason in the note.`
+          : "";
+      });
+    }
+
     function renderDetail() {
       const d = $("#detail");
       if (!sel) { d.innerHTML = `<div class="card empty">${ICON.check.replace("<svg", '<svg width="34" height="34"')}<br>All caught up.</div>`; return; }
@@ -1193,36 +1345,49 @@
       const rows = Object.entries(v.details).filter(([k]) => k !== "started").map(([k, val]) => [k.replace(/_/g, " "), val]);
       // While a citation stands the decision behind it cannot change (the server refuses too): say why here.
       const lock = hasLiveCitation(v) ? ' disabled title="A citation stands for this case. An administrator has to withdraw it before the decision can change."' : "";
-      d.innerHTML = `<div class="card stack">
-        <div class="row">${vcode(v.code)}<h2>${esc(v.title)}</h2>${statusBadge(v.status)}<span class="spacer"></span>
+      const tl = timeline(v);
+      // Evidence first and large; then the AI check in one line, the officer's checks, the decision. Everything
+      // technical is folded away (closed) below; the blocks inside keep their ids, so live updates still reach them.
+      d.innerHTML = `<div class="card stack rv-case">
+        <div class="row rv-head">${vcode(v.code)}<h2>${esc(v.title)}</h2>${statusBadge(v.status)}<span class="spacer"></span>
           <span class="small muted">Case TV-${v.id}</span>
           ${!v.vlm && v.vlm_status !== "pending"
-            ? `<button class="btn small" id="explain">${ICON.brain}Explain</button>` : ""}
+            ? `<button class="btn small" id="explain" type="button" title="Ask the AI check to look at this case's photographs">${ICON.brain}Run AI check</button>` : ""}
           ${isAdvisory(v.code) ? "" : `<a class="btn small" href="/notice/${v.id}" target="_blank" rel="noopener">${ICON.print}Notice</a>`}</div>
-        <div class="small secondary">${esc(summary(v))}${candidateChip(v)}</div>
-        <div id="cite-block"></div>
         <div class="evidence">
           <div class="ev-main" id="ev-main"></div>
-          <div class="ev-thumbs">${ev.map((x, i) => `<button class="ev-thumb" data-ev="${i}">
+          <div class="ev-thumbs">${ev.map((x, i) => `<button class="ev-thumb" type="button" data-ev="${i}">
             ${x.type === "video" ? `<span class="ev-vid">▶</span>` : `<img src="${x.src}" alt="" loading="lazy">`}
             <span class="ev-label">${esc(x.label)}</span></button>`).join("")}</div>
           <div class="small muted" id="clip-note"></div>
         </div>
-        ${timeline(v)}
-        <div id="vlm-block">${vlmBlock(v)}</div>
-        <div id="impact-block">${impactBlock(v)}</div>
-        <div id="plate-block">${plateBlock(v)}</div>
-        <div class="grid2"><table class="kv">
+        <div class="ai-line" id="ai-line" role="status"></div>
+        <div class="small secondary">${esc(summary(v))}${candidateChip(v)}</div>
+        <div id="cite-block"></div>
+        <fieldset class="rv-check" id="rv-check"><legend>Before you decide</legend>
+          ${CHECKS.map(([k, q]) => `<div class="rv-q"><span class="rv-qtext">${esc(q)}${k === "plate" ? ` <span class="small muted" id="rv-plate-now">${plateNow(v) ? "– " + plateNow(v) : ""}</span>` : ""}</span>
+            <span class="seg" role="group" aria-label="${esc(q)}"><button type="button" data-q="${k}" data-a="yes" aria-pressed="false">Yes</button><button type="button" data-q="${k}" data-a="no" aria-pressed="false">No</button></span></div>`).join("")}
+          <div class="rv-hint" id="rv-hint" role="status"></div>
+          <div class="small muted">Only a guide for you: the answers are not saved and never stop a decision.</div>
+        </fieldset>
+        <details class="rv-more"><summary>AI check: full notes</summary><div id="vlm-block">${vlmBlock(v)}</div></details>
+        <details class="rv-more"><summary>Traffic impact</summary><div id="impact-block">${impactBlock(v)}</div></details>
+        <details class="rv-more" id="plate-more"${v.plate_status ? "" : " hidden"}><summary>Number plate details</summary><div id="plate-block">${plateBlock(v)}</div></details>
+        ${tl ? `<details class="rv-more"><summary>Timeline</summary>${tl}</details>` : ""}
+        <details class="rv-more"><summary>Case details (vehicle, camera, measurements)</summary><div class="grid2"><table class="kv">
             <tr><th>Vehicle</th><td>${esc(v.cls)} #${v.track_id} <span class="muted">(class ${Math.round(v.class_conf * 100)}% consistent)</span></td></tr>
             <tr><th>Time</th><td>${esc(when(v))}</td></tr><tr><th>Camera</th><td>${esc(v.camera_name)}</td></tr>
             <tr><th>Position</th><td>${esc(v.camera_location || "–")}</td></tr>
             <tr><th>Zone</th><td>${esc(v.zone)}${v.areas ? ` · ${esc(v.areas.replace(/_/g, " "))}` : ""}</td></tr></table>
-          <table class="kv">${rows.map(([k, val]) => `<tr><th>${esc(k)}</th><td>${esc(val)}</td></tr>`).join("")}</table></div>
-        <label class="field">Reviewer note<input id="note" value="${esc(v.note || "")}" placeholder="optional, e.g. plate number or reason for rejecting"></label>
-        <div class="rv-actions"><button class="btn good" id="ok"${lock}>${ICON.check}Confirm <kbd>C</kbd></button>
-          <button class="btn bad" id="no"${lock}>${ICON.cross}Reject <kbd>R</kbd></button>
-          ${v.status !== "pending" ? `<button class="btn" id="undo"${lock}>Back to pending</button>` : ""}
-          <span class="spacer"></span><span class="small muted">Rejected cases are kept out of statistics and show how accurate each rule is.</span></div></div>`;
+          <table class="kv">${rows.map(([k, val]) => `<tr><th>${esc(k)}</th><td>${esc(val)}</td></tr>`).join("")}</table></div></details>
+        <div class="rv-decide" id="rv-decide">
+          <label class="field">Reviewer note<input id="note" value="${esc(v.note || "")}" placeholder="Optional, e.g. plate number or reason for rejecting…" autocomplete="off"></label>
+          <div class="rv-actions"><button class="btn good" type="button" id="ok"${lock}>${ICON.check}Confirm <kbd>C</kbd></button>
+            <button class="btn bad" type="button" id="no"${lock}>${ICON.cross}Reject <kbd>R</kbd></button>
+            ${v.status !== "pending" ? `<button class="btn" type="button" id="undo"${lock}>Reopen case</button>` : ""}
+            <span class="spacer"></span><span class="small muted rv-foot">Rejected cases are kept out of statistics and show how accurate each rule is.</span></div></div></div>`;
+      drawAiLine();
+      bindChecks();
       const show = (i) => {
         const x = ev[i];
         $$(".ev-thumb", d).forEach((b) => b.classList.toggle("on", +b.dataset.ev === i));
@@ -1250,7 +1415,7 @@
     function citationBlock(v) {
       if (isAdvisory(v.code)) {
         return `<div class="vlm-box warn"><div class="vlm-head"><b>Advisory — not citable</b></div>
-          <div class="small muted">${esc(v.code)} is detected and reviewed so that its accuracy can be measured, but it never supports a
+          <div class="small muted">${esc(v.code)} (${esc(VSHORT[v.code] || v.title)}) is detected and reviewed so that its accuracy can be measured, but it never supports a
           citation: it has no notice and does not appear in a driver's portal.</div></div>`;
       }
       if (v.citation_no) {
@@ -1260,6 +1425,7 @@
             <button class="btn small" id="verify">Verify evidence</button>
             ${isAdmin() && v.citation_status === "issued" ? '<button class="btn small bad" id="withdraw">Withdraw</button>' : ""}</div>
           <div class="small muted">Every evidence file was hashed when this citation was issued. Verify hashes them again now and names any that differ.</div>
+          ${v.citation_explanation ? `<div class="vlm-part" style="margin-top:8px"><span>Told to the driver</span><p>${esc(v.citation_explanation)}</p></div>` : ""}
           <div id="verify-out"></div></div>`;
       }
       if (v.status !== "confirmed") return "";
@@ -1329,15 +1495,20 @@
       const id = sel.id, no = sel.citation_no;
       const m = modal(`<div class="modal-head"><h2>Withdraw ${esc(no)}?</h2></div>
         <p class="secondary">The citation stops applying and the driver sees it as withdrawn. It stays on record with your name and the reason, and its number is never used again. Say why:</p>
-        <label class="field"><input id="why" maxlength="500" placeholder="e.g. plate misread on review"></label>
-        <div class="row" style="justify-content:flex-end"><button class="btn" data-close>Cancel</button><button class="btn bad" id="go">Withdraw</button></div>`);
+        <label class="field">Reason for withdrawing<input id="why" maxlength="500" placeholder="e.g. plate misread on review…" autocomplete="off"></label>
+        <div class="errors" id="why-err" role="alert"></div>
+        <div class="row" style="justify-content:flex-end"><button class="btn" type="button" data-close>Cancel</button><button class="btn bad" type="button" id="go">Withdraw citation</button></div>`);
+      setTimeout(() => $("#why", m.el).focus(), 0);
       $("#go", m.el).onclick = async () => {
+        const btn = $("#go", m.el), reason = $("#why", m.el).value.trim();
+        if (!reason) { $("#why-err", m.el).textContent = "Write the reason first: it is kept on record and the driver can see it."; $("#why", m.el).focus(); return; }
+        btn.disabled = true; btn.textContent = "Withdrawing…";
         try {
-          const c = await api(`/api/citations/${encodeURIComponent(no)}/withdraw`, { method: "POST", body: { reason: $("#why", m.el).value } });
+          const c = await api(`/api/citations/${encodeURIComponent(no)}/withdraw`, { method: "POST", body: { reason } });
           m.close();
-          toast(`Citation ${esc(no)} withdrawn`);
+          toast(`Citation ${esc(no)} withdrawn`, "ok");
           citationChanged(id, { citation_status: c.status });
-        } catch (e) { fail(e); }
+        } catch (e) { $("#why-err", m.el).textContent = e.message; btn.disabled = false; btn.textContent = "Withdraw citation"; }
       };
     }
 
@@ -1360,18 +1531,23 @@
         sel = items[i];
         const box = $("#vlm-block");
         if (box) box.innerHTML = vlmBlock(sel);
+        drawAiLine();
         const btn = $("#explain");
         if (btn && (sel.vlm || sel.vlm_status === "pending")) btn.remove();
         if ($("#vlm-again")) $("#vlm-again").onclick = () => explain(true);
       }
     }
 
+    let deciding = false, alive = true;
+    onLeave(() => { alive = false; });
     async function decide(status) {
-      if (!sel) return;
+      if (!sel || deciding) return;
+      const before = { id: sel.id, status: sel.status, note: sel.note || "" };
+      deciding = true;
       try {
         const v = await api(`/api/violations/${sel.id}`, { method: "PATCH", body: { status, note: $("#note").value } });
-        const idx = items.findIndex((x) => x.id === sel.id);
-        if (sel.status === "pending" && status !== "pending") { state.pending = Math.max(0, state.pending - 1); renderPendingCount(); }
+        const idx = items.findIndex((x) => x.id === before.id);
+        if (before.status === "pending" && status !== "pending") { state.pending = Math.max(0, state.pending - 1); renderPendingCount(); }
         if (f.status && f.status !== status) {
           items.splice(idx, 1);
           $(`.rv-item[data-vid="${v.id}"]`).remove();
@@ -1384,16 +1560,63 @@
           const next = items[idx + 1];
           select(next ? next.id : v.id);
         }
-      } catch (e) { fail(e); }
+        offerUndo(before, v, idx);
+      } catch (e) { fail(e); } finally { deciding = false; }
     }
 
-    $("#list").addEventListener("click", (e) => { const it = e.target.closest("[data-vid]"); if (it) select(+it.dataset.vid); });
+    // "Case TV-123 confirmed. [Undo]" for 10 s. Undo puts back the status and the note the case had before; the
+    // server refuses (409) if a citation has been issued in the meantime, and the page says so in plain words.
+    function offerUndo(before, after, idx) {
+      if (undoToast) undoToast.remove();
+      const word = { confirmed: "confirmed", rejected: "rejected", pending: "reopened" }[after.status] || after.status;
+      const t = toast(`<span>Case TV-${before.id} ${esc(word)}.</span> <button type="button" class="btn small toast-undo">Undo</button>`, "ok", null, 10000);
+      undoToast = t;
+      t.querySelector(".toast-undo").addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const b = e.currentTarget;
+        b.disabled = true; b.textContent = "Undoing…";
+        const done = () => { t.remove(); if (undoToast === t) undoToast = null; };
+        try {
+          const v = await api(`/api/violations/${before.id}`, { method: "PATCH", body: { status: before.status, note: before.note } });
+          done();
+          refreshPending();                       // the true count from the server, whatever happened meanwhile
+          if (alive) restoreCase(v, idx);
+          toast(`Undone: case TV-${v.id} is ${esc(v.status)} again.`, "ok", null, 3000);
+        } catch (err) {
+          done();
+          toast(esc(err.status === 409 ? `Could not undo. ${err.message} The decision stays as it is.` : `Could not undo: ${err.message}`), "error");
+        }
+      });
+    }
+    // Put an undone case back where it was in the list and open it again.
+    function restoreCase(v, idx) {
+      const i = items.findIndex((x) => x.id === v.id);
+      if (i >= 0) items[i] = v;
+      else if (!f.status || f.status === v.status) items.splice(Math.max(0, Math.min(idx, items.length)), 0, v);
+      sortItems();
+      renderList();
+      if (items.some((x) => x.id === v.id)) select(v.id);
+    }
+
+    // On a phone the case opens under the list: bring it into view when one is tapped.
+    const showDetail = () => { if (matchMedia("(max-width: 1100px)").matches) $("#detail").scrollIntoView({ block: "start" }); };
+    $("#list").addEventListener("click", (e) => { const it = e.target.closest("[data-vid]"); if (it) { select(+it.dataset.vid); showDetail(); } });
+    $("#list").addEventListener("keydown", (e) => {
+      const it = e.target.closest("[data-vid]");
+      if (it && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); select(+it.dataset.vid); }
+    });
     $("#f-cam").onchange = () => { f.camera_id = $("#f-cam").value; f.run_id = ""; load(); };
     $("#f-code").onchange = () => { f.code = $("#f-code").value; load(); };
     $$("#f-sort button").forEach((b) => b.onclick = () => { sortBy = b.dataset.v; setSort(); sortItems(); renderList(); });
     let pt = null;
     $("#f-plate").oninput = () => { clearTimeout(pt); pt = setTimeout(() => { f.plate = $("#f-plate").value.trim(); if (f.plate) f.status = ""; setSeg(); load(); }, 300); };
     $$("#f-status button").forEach((b) => b.onclick = () => { f.status = b.dataset.v; setSeg(); load(); });
+    $$("#f-qwen button").forEach((b) => b.onclick = () => {
+      qf = b.dataset.v;
+      if (qf === "police" || qf === "notviol") f.status = "pending";      // what still waits for a person
+      else if (qf === "auto") f.status = "";                              // issued cases are confirmed, not pending
+      setSeg(); setQf(); load();
+    });
     const onKey = (e) => {
       if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName) || e.metaKey || e.ctrlKey) return;
       const idx = items.findIndex((x) => sel && x.id === sel.id);
@@ -1412,13 +1635,18 @@
         items[i] = { ...items[i], ...v, status: items[i].status, note: items[i].note };
         const chip = $(`[data-plate-of="${v.id}"]`);
         if (chip) chip.innerHTML = plateChip(v);
-        if (sel && sel.id === v.id) { sel = items[i]; $("#plate-block").innerHTML = plateBlock(sel); }
+        if (sel && sel.id === v.id) {
+          sel = items[i];
+          $("#plate-block").innerHTML = plateBlock(sel);
+          if ($("#plate-more")) $("#plate-more").hidden = !sel.plate_status;
+          if ($("#rv-plate-now")) $("#rv-plate-now").innerHTML = plateNow(sel) ? "– " + plateNow(sel) : "";
+        }
       }
       if (msg.type === "explanation") { delete stageOf[msg.violation.id]; patch(msg.violation); }
       if (msg.type === "explain_stage") {
         stageOf[msg.violation_id] = msg;
         const box = $("#vlm-block");
-        if (sel && sel.id === msg.violation_id && sel.vlm_status === "pending" && box) { box.innerHTML = vlmBlock(sel); tickEta(); }
+        if (sel && sel.id === msg.violation_id && sel.vlm_status === "pending" && box) { box.innerHTML = vlmBlock(sel); tickEta(); drawAiLine(); }
       }
       if (msg.type === "impact") {
         mergeImpact(msg.violation_id, msg.impact, msg.priority);
@@ -1426,7 +1654,8 @@
       }
     });
     listeners.add((msg) => {
-      if (msg.type === "violation" && (!f.status || f.status === "pending") && (!f.camera_id || +f.camera_id === msg.camera_id)) {
+      if (msg.type === "violation" && (!f.status || f.status === "pending") && (!f.camera_id || +f.camera_id === msg.camera_id)
+          && (!qf || QF[qf](msg.violation))) {
         const v = msg.violation;
         items.unshift(v);
         $("#list").querySelector(".empty")?.remove();
@@ -1442,33 +1671,37 @@
   // ------------------------------------------------------------------ disputes
   // A driver contests an issued citation. The model's reading is advisory (it only orders this list); a controller
   // or administrator decides, with a reason the driver is shown.
-  const D_MODEL = { evidence_supports_driver: ["bad", "Model: the evidence does not seem to show the violation"],
-                    evidence_supports_citation: ["ok", "Model: the evidence seems to support the citation"],
-                    insufficient: ["", "Model: the evidence cannot settle it"] };
+  const D_MODEL = { evidence_supports_driver: ["bad", "AI check: the evidence does not seem to show the violation"],
+                    evidence_supports_citation: ["ok", "AI check: the evidence seems to support the citation"],
+                    insufficient: ["", "AI check: the evidence cannot settle it"] };
   const D_STATUS = { open: "Open", upheld: "Upheld", accepted: "Accepted (citation withdrawn)", moot: "Moot (citation withdrawn)" };
 
   async function pageDisputes(main, selectId) {
     main.innerHTML = `<div class="page-head"><h1>Disputes</h1><span class="spacer"></span>
-        <select id="d-filter"><option value="open">Open</option><option value="decided">Decided</option><option value="all">All</option></select></div>
+        <select id="d-filter" aria-label="Which disputes"><option value="open">Open</option><option value="decided">Decided</option><option value="all">All</option></select></div>
       <div class="review-grid"><div class="card" id="d-list" style="max-height:78vh;overflow:auto"></div><div id="d-detail"></div></div>`;
     const filter = $("#d-filter");
     let items = [], sel = selectId;
 
     const modelChip = (d) => {
       const m = d.model && D_MODEL[d.model.assessment];
-      return m ? `<span class="chip ${m[0]}" title="Advisory only">${esc(m[1])}</span>` : `<span class="chip" title="Advisory only">${esc(d.model_label)}</span>`;
+      return m ? `<span class="chip ${m[0]}" title="Advice only: a person decides">${esc(m[1])}</span>` : `<span class="chip" title="Advice only: a person decides">${esc(d.model_label)}</span>`;
     };
-    const row = (d) => `<div class="feed-item${d.id === sel ? " active" : ""}" data-id="${d.id}" style="cursor:pointer;padding:9px 6px;border-top:1px solid var(--border)">
-        <div><b>${esc(d.citation_no)}</b> ${vcode(d.code || "")} <span class="muted small">${esc(d.plate || "")}</span></div>
+    const row = (d) => `<a class="feed-item${d.id === sel ? " active" : ""}" href="#/disputes/${d.id}" data-id="${d.id}" style="display:block;padding:9px 6px;border-top:1px solid var(--border)">
+        <div><b>${esc(d.citation_no)}</b> ${d.code ? vlabel(d.code) : ""} <span class="muted small">${esc(d.plate || "")}</span></div>
         <div class="small muted">Filed ${esc((d.filed_at || "").replace("T", " "))} · ${esc(D_STATUS[d.status] || d.status)}</div>
-        ${d.status === "open" ? `<div style="margin-top:3px">${modelChip(d)}</div>` : ""}</div>`;
+        ${d.status === "open" ? `<div style="margin-top:3px">${modelChip(d)}</div>` : ""}</a>`;
 
     async function load() {
       const r = await api(`/api/disputes?status=${filter.value}&limit=200`);
       items = r.items;
-      $("#d-list").innerHTML = items.length ? items.map(row).join("") : '<div class="empty">No disputes here.</div>';
-      $$("#d-list .feed-item").forEach((el) => el.onclick = () => { sel = +el.dataset.id; go(`#/disputes/${sel}`); });
-      if (sel) await show(sel); else $("#d-detail").innerHTML = '<div class="card empty">Pick a dispute. Those the model thinks the evidence does not support are listed first; the model never decides.</div>';
+      $("#d-list").innerHTML = items.length ? items.map(row).join("")
+        : `<div class="empty">${filter.value === "open" ? "No open disputes. When a driver disputes a citation it appears here." : "No disputes in this list."}</div>`;
+      $$("#d-list .feed-item").forEach((el) => el.onclick = (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault(); sel = +el.dataset.id; go(`#/disputes/${sel}`);
+      });
+      if (sel) await show(sel); else $("#d-detail").innerHTML = '<div class="card empty">Pick a dispute. Those the AI check thinks the evidence does not support are listed first; the AI check never decides.</div>';
       refreshDisputes();
     }
     filter.onchange = () => { sel = null; load().catch(fail); };
@@ -1495,27 +1728,33 @@
         <div class="vlm-box ${m ? (D_MODEL[m.assessment] || [""])[0] : ""}"><div class="vlm-head"><b>${esc(d.model_label)}</b><span class="spacer"></span>
             ${m ? `<span class="vlm-conf">confidence ${Math.round(m.confidence * 100)}%</span>` : ""}
             ${open ? '<button class="btn small" id="recheck">Check again</button>' : ""}</div>
-          ${m ? `<div class="small" style="margin-top:5px"><b>What the model says the images show:</b> ${esc(m.what_the_images_show)}</div>
+          ${m ? `<div class="small" style="margin-top:5px"><b>What the AI check says the images show:</b> ${esc(m.what_the_images_show)}</div>
             <div class="small" style="margin-top:4px"><b>Does the statement match:</b> ${esc(m.does_the_statement_match_the_images)}</div>
             ${m.guard_note ? `<div class="small" style="margin-top:4px;color:var(--warning-ink)">${esc(m.guard_note)}</div>` : ""}
-            ${m.statement_addresses_model ? '<div class="small" style="margin-top:4px;color:var(--warning-ink)">The statement seems to address the model rather than describe the incident; it was treated as data and ignored as instructions.</div>' : ""}
-            <div class="small muted" style="margin-top:4px">${esc(m.model)} via ${esc(m.backend)}, ${m.images} image(s), ${m.seconds} s</div>` : (d.model_error ? `<div class="small muted">${esc(d.model_error)}</div>` : "")}
+            ${m.statement_addresses_model ? '<div class="small" style="margin-top:4px;color:var(--warning-ink)">The statement seems to address the AI check rather than describe the incident; it was treated as data and ignored as instructions.</div>' : ""}
+            <div class="small muted" style="margin-top:4px">AI check (model: ${esc(m.model)}, via ${esc(m.backend)}) · ${m.images} image(s) · ${m.seconds} s</div>` : (d.model_error ? `<div class="small muted">${esc(d.model_error)}</div>` : "")}
           <div class="small muted" style="margin-top:6px">${esc(d.model_limits)}</div></div>
         ${open ? `<div class="vlm-box"><b>Your decision</b>
-            <div class="small muted" style="margin:4px 0">The driver is shown your reason. Accepting withdraws the citation (reason recorded as "dispute accepted: ..."); upholding keeps it.</div>
-            <textarea id="d-reason" maxlength="450" placeholder="Reason, at least 10 characters" style="width:100%;min-height:70px;box-sizing:border-box"></textarea>
-            <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="btn bad" id="d-accept">Accept dispute (withdraw citation)</button>
-              <button class="btn good" id="d-uphold">Uphold citation</button></div></div>`
+            <div class="small muted" style="margin:4px 0">The driver is shown your reason. Accepting withdraws the citation (reason recorded as “dispute accepted: …”); upholding keeps it.</div>
+            <label class="sr-only" for="d-reason">Reason for your decision</label>
+            <textarea id="d-reason" maxlength="450" placeholder="Reason, at least 10 characters…" style="width:100%;min-height:70px;box-sizing:border-box"></textarea>
+            <div class="errors" id="d-err" role="alert"></div>
+            <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="btn bad" type="button" id="d-accept">Accept dispute (withdraw citation)</button>
+              <button class="btn good" type="button" id="d-uphold">Uphold citation</button></div></div>`
           : `<div class="vlm-box"><b>Decided</b>${d.decided_by_name ? " by " + esc(d.decided_by_name) : ""} ${esc((d.decided_at || "").replace("T", " "))}
             <div class="small" style="margin-top:4px">${esc(d.decision_reason)}</div></div>`}
         <details style="margin-top:8px"><summary class="small muted">History (${(d.trail || []).length})</summary>
           ${(d.trail || []).map((a) => `<div class="small muted">${esc(a.at.replace("T", " "))} · ${esc(a.who)} · ${esc(a.action)} · ${esc(a.detail)}</div>`).join("")}</details></div>`;
       const decide = async (decision) => {
-        const reason = $("#d-reason").value.trim();
-        if (reason.length < 10) { toast("Give a reason of at least 10 characters; the driver is shown it.", "error"); return; }
+        const reason = $("#d-reason").value.trim(), err = $("#d-err");
+        err.textContent = "";
+        if (reason.length < 10) { err.textContent = "Write a reason of at least 10 characters first: the driver is shown it."; $("#d-reason").focus(); return; }
         if (decision === "accept" && !(await confirmBox(`This withdraws citation ${esc(d.citation_no)}. The driver sees it as void.`, "Withdraw it"))) return;
+        const btns = [$("#d-accept"), $("#d-uphold")];
+        btns.forEach((b) => { b.disabled = true; });
         try { await api(`/api/disputes/${id}/decide`, { method: "POST", body: { decision, reason } });
-              toast(decision === "accept" ? "Dispute accepted; citation withdrawn" : "Citation upheld"); await load(); } catch (e) { fail(e); }
+              toast(decision === "accept" ? "Dispute accepted; citation withdrawn" : "Citation upheld", "ok"); await load(); }
+        catch (e) { err.textContent = e.message; btns.forEach((b) => { if (b.isConnected) b.disabled = false; }); }
       };
       if (open) {
         $("#d-uphold").onclick = () => decide("uphold");
@@ -1669,8 +1908,8 @@
     if (!isAdmin()) { root.innerHTML = `<div class="card empty">Administrators only.</div>`; return; }
     const fmt = (t) => t ? new Date(t).toLocaleString() : "-";
     root.innerHTML = `<div class="row page-head"><h1>Accounts</h1><span class="spacer"></span>
-        <span class="seg" id="a-tabs">${["people", "vehicles", "impact", "reasoning", "activity"].map((k, i) =>
-          `<button data-v="${k}"${i ? "" : ' class="on"'}>${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}</span></div>
+        <span class="seg" id="a-tabs">${[["people", "People"], ["vehicles", "Vehicles"], ["impact", "Impact"], ["reasoning", "AI check"], ["activity", "Activity"]].map(([k, l], i) =>
+          `<button data-v="${k}"${i ? "" : ' class="on"'}>${l}</button>`).join("")}</span></div>
       <div id="a-body"></div>`;
     let tab = "people";
     $$("#a-tabs button").forEach((b) => b.onclick = () => {
@@ -1686,36 +1925,65 @@
         body.innerHTML = `<div class="card">
           <div class="card-head"><h2>People</h2></div>
           <table class="kv wide"><tr><th>Name</th><th>Role</th><th>Signs in with</th><th>Last seen</th><th></th></tr>
-          ${r.items.map((u) => `<tr><td>${esc(u.name || "-")}</td><td>${esc(u.role)}</td>
-            <td class="small">${esc(u.username || u.licence_no || "-")}${u.phone ? " · " + esc(u.phone) : ""}</td>
+          ${r.items.map((u) => {
+            const ways = [u.username, u.licence_no, u.phone].filter(Boolean).map(esc);
+            if (u.email) ways.push(`Google ${esc(u.email)}${u.google_linked ? "" : " <span class=\"muted\">(not used yet)</span>"}`);
+            return `<tr><td>${esc(u.name || "-")}</td><td>${esc({ admin: "Administrator", controller: "Traffic police", driver: "Driver" }[u.role] || u.role)}</td>
+            <td class="small">${ways.join(" · ") || "-"}</td>
             <td class="small muted">${esc(fmt(u.last_login))}</td>
-            <td><button class="btn small" data-toggle="${u.id}" data-active="${u.active}">${
-              u.active ? "Disable" : "Enable"}</button></td></tr>`).join("")}</table></div>
+            <td class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn small" data-email="${u.id}">Google email</button>
+              <button class="btn small${u.active ? " danger" : ""}" data-toggle="${u.id}" data-active="${u.active}">${
+              u.active ? "Disable" : "Enable"}</button></td></tr>`; }).join("")}</table></div>
           <div class="grid2">
             <div class="card"><div class="card-head"><h2>Add a driver</h2></div>
-              <label class="field">Name<input id="d-name"></label>
-              <label class="field">Driving licence number<input id="d-lic" placeholder="DK-1234567"></label>
-              <label class="field">Mobile (receives the sign-in code)<input id="d-phone" placeholder="+8801..."></label>
+              <div class="small secondary">Drivers can also create their own account with "Continue with Google"
+                on the sign-in page. Add one here only to give them licence + SMS-code sign-in.</div>
+              <label class="field">Name<input id="d-name" autocomplete="off"></label>
+              <label class="field">Driving licence number<input id="d-lic" placeholder="DK-1234567…" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+              <label class="field">Mobile (receives the sign-in code)<input id="d-phone" type="tel" inputmode="tel" placeholder="+8801…" autocomplete="off"></label>
+              <label class="field">Google email (optional)<input id="d-email" type="email" placeholder="name@gmail.com…" autocomplete="off" spellcheck="false"></label>
               <button class="btn primary" id="d-add">Add driver</button></div>
             <div class="card"><div class="card-head"><h2>Add staff</h2></div>
-              <label class="field">Name<input id="s-name"></label>
-              <label class="field">Username<input id="s-user"></label>
-              <label class="field">Password<input id="s-pass" type="password"></label>
-              <label class="field">Role<select id="s-role"><option value="controller">Traffic controller</option>
+              <div class="small secondary">Give a username and password, a Google email, or both. With a Google email
+                they can use "Continue with Google" and land in this role.</div>
+              <label class="field">Name<input id="s-name" autocomplete="off"></label>
+              <label class="field">Username<input id="s-user" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+              <label class="field">Password<input id="s-pass" type="password" autocomplete="new-password"></label>
+              <label class="field">Google email<input id="s-email" type="email" placeholder="name@gmail.com…" autocomplete="off" spellcheck="false"></label>
+              <label class="field">Role<select id="s-role"><option value="controller">Traffic police (controller)</option>
                 <option value="admin">Administrator</option></select></label>
               <button class="btn primary" id="s-add">Add staff</button></div></div>`;
         $$("[data-toggle]").forEach((b) => b.onclick = async () => {
+          const on = b.dataset.active !== "1", u = r.items.find((x) => String(x.id) === b.dataset.toggle) || {};
+          if (!on && !(await confirmBox(`Disable <b>${esc(u.name || u.username || "this account")}</b>? They are signed out and cannot sign in until you enable the account again.`, "Disable"))) return;
           try { await api(`/api/users/${b.dataset.toggle}`, { method: "PATCH",
-                  body: { active: b.dataset.active !== "1" } }); render(); } catch (e) { fail(e); }
+                  body: { active: on } }); render(); } catch (e) { fail(e); }
+        });
+        $$("[data-email]").forEach((b) => b.onclick = () => {
+          const u = r.items.find((x) => String(x.id) === b.dataset.email);
+          const m = modal(`<div class="modal-head"><h2>Google sign-in for ${esc(u.name || u.username || "this account")}</h2></div>
+            <p class="secondary small">Whoever signs in with Google using this address becomes this ${esc(u.role)}.
+              Changing or clearing it signs them out and unlinks the Google account that used the old address.</p>
+            <label class="field">Google email<input id="m-email" type="email" value="${esc(u.email || "")}" placeholder="name@gmail.com"></label>
+            <div class="row" style="justify-content:flex-end"><button class="btn" data-close>Cancel</button>
+              <button class="btn primary" id="m-save">Save</button></div>`);
+          $("#m-save", m.el).onclick = async () => {
+            try { await api(`/api/users/${u.id}`, { method: "PATCH", body: { email: $("#m-email", m.el).value } });
+                  m.close(); render(); } catch (e) { fail(e); }
+          };
         });
         $("#d-add").onclick = async () => {
+          $("#d-add").disabled = true;
           try { await api("/api/users", { method: "POST", body: { role: "driver", name: $("#d-name").value,
-                  licence_no: $("#d-lic").value, phone: $("#d-phone").value } }); render(); } catch (e) { fail(e); }
+                  licence_no: $("#d-lic").value, phone: $("#d-phone").value, email: $("#d-email").value } });
+                toast("Driver added", "ok", null, 2500); render(); } catch (e) { fail(e); $("#d-add").disabled = false; }
         };
         $("#s-add").onclick = async () => {
+          $("#s-add").disabled = true;
           try { await api("/api/users", { method: "POST", body: { role: $("#s-role").value,
-                  name: $("#s-name").value, username: $("#s-user").value, password: $("#s-pass").value } });
-                render(); } catch (e) { fail(e); }
+                  name: $("#s-name").value, username: $("#s-user").value, password: $("#s-pass").value,
+                  email: $("#s-email").value } });
+                toast("Staff account added", "ok", null, 2500); render(); } catch (e) { fail(e); $("#s-add").disabled = false; }
         };
       } else if (tab === "vehicles") {
         const r = await api("/api/registry");
@@ -1735,13 +2003,15 @@
               <button class="btn small danger" data-rm="${v.id}">Remove</button></td></tr>`).join("")
             || '<tr><td colspan="5" class="muted small">Nothing registered yet.</td></tr>'}</table></div>
           <div class="card"><div class="card-head"><h2>Link a plate to a licence</h2></div>
-            <div class="row"><input id="r-plate" placeholder="DHAKA METRO-GA 12-3456" style="flex:1">
-              <input id="r-lic" placeholder="Licence number" style="flex:1">
+            <div class="row"><input id="r-plate" placeholder="DHAKA METRO-GA 12-3456…" aria-label="Number plate" autocomplete="off" spellcheck="false" style="flex:1">
+              <input id="r-lic" placeholder="Licence number…" aria-label="Driving licence number" autocomplete="off" spellcheck="false" style="flex:1">
               <button class="btn primary" id="r-add">Link</button></div></div>`;
         $$("[data-ok]").forEach((b) => b.onclick = async () => {
           try { await api(`/api/registry/${b.dataset.ok}/verify`, { method: "POST" }); render(); } catch (e) { fail(e); }
         });
         $$("[data-rm]").forEach((b) => b.onclick = async () => {
+          const v = r.items.find((x) => String(x.id) === b.dataset.rm) || {};
+          if (!(await confirmBox(`Remove <b>${esc(v.plate_en || v.plate_key || "this plate")}</b> from ${esc(v.owner_name || "this driver")}'s account? They stop seeing its violations.`, "Remove"))) return;
           try { await api(`/api/registry/${b.dataset.rm}`, { method: "DELETE" }); render(); } catch (e) { fail(e); }
         });
         $("#r-add").onclick = async () => {
@@ -1755,7 +2025,7 @@
         const txt = (k) => `<input data-k="${k}" value="${esc(String(S[k]))}">`;
         const num = (k, step) => `<input data-k="${k}" type="number" step="${step}" min="${O[k].min}" max="${O[k].max}" value="${esc(String(S[k]))}">`;
         const srv = c.reason.server || {};
-        body.innerHTML = `<div class="card"><div class="card-head"><h2>Reasoning models</h2></div>
+        body.innerHTML = `<div class="card"><div class="card-head"><h2>AI check: models on this server</h2></div>
           <div class="small secondary">Every case is first looked at by a small screening model (always on). Only the cases it
             escalates are given to the large reasoning model, which is started when needed and stopped after it has been idle.</div>
           <table class="kv">
@@ -1780,7 +2050,7 @@
         $("#vlm-save").onclick = async () => {
           const out = {};
           $$("[data-k]").forEach((el) => { out[el.dataset.k] = el.type === "number" ? Number(el.value) : el.value; });
-          try { await api("/api/vlm/settings", { method: "PUT", body: { settings: out } }); $("#vlm-msg").textContent = "Saved. Applies to the next Explain."; }
+          try { await api("/api/vlm/settings", { method: "PUT", body: { settings: out } }); $("#vlm-msg").textContent = "Saved. Used from the next AI check."; }
           catch (e) { fail(e); }
         };
       } else if (tab === "impact") {
@@ -1834,7 +2104,7 @@
       <div class="page-head"><div><h1>Statistics</h1><p>Where, when and which vehicles break the rules, by the time they happened. Rejected cases are excluded unless you include them.</p></div></div>
       <div class="row" style="margin-bottom:14px">
         <span class="seg" id="days">${[[1, "Today"], [7, "7 days"], [30, "30 days"], [365, "1 year"]].map(([d, l]) => `<button data-v="${d}" class="${d === 30 ? "on" : ""}">${l}</button>`).join("")}</span>
-        <select id="s-cam"><option value="">All cameras</option>${cams.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+        <select id="s-cam" aria-label="Camera"><option value="">All cameras</option>${cams.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
         <label class="row small"><input type="checkbox" id="rej"> Include rejected</label>
       </div>
       <div class="tiles" id="tiles"></div>
@@ -1882,9 +2152,9 @@
       }
     }
     let rt = null;
-    const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { for (const id in draw) if (!tables.has(id) && data.type) draw[id]($("#" + id)); }, 150); };
+    const onResize = () => { clearTimeout(rt); rt = setTimeout(() => { for (const id in draw) if (!tables.has(id) && data.type && $("#" + id)) draw[id]($("#" + id)); }, 150); };
     window.addEventListener("resize", onResize);
-    onLeave(() => window.removeEventListener("resize", onResize));
+    onLeave(() => { window.removeEventListener("resize", onResize); clearTimeout(rt); });   // no redraw after leaving the page
     $$("#days button").forEach((b) => b.onclick = () => { f.days = +b.dataset.v; $$("#days button").forEach((x) => x.classList.toggle("on", x === b)); load(); });
     $("#s-cam").onchange = () => { f.camera_id = $("#s-cam").value; load(); };
     $("#rej").onchange = () => { f.include_rejected = $("#rej").checked; load(); };
@@ -1899,7 +2169,7 @@
   }
 
   // ------------------------------------------------------------------ boot
-  const App = { api, esc, toast, fail, modal, confirmBox, go, onLeave, setLeaveGuard, pollStatus, ICON, state, media, editCameraModal, autoReport };
+  const App = { api, esc, toast, fail, modal, confirmBox, go, onLeave, setLeaveGuard, pollStatus, ICON, state, media, editCameraModal, autoReport, postForm };
   window.App = App;
 
   $("#theme-btn").onclick = () => {
@@ -1917,6 +2187,12 @@
   setInterval(tickClock, 1000);
   const tickOnline = async () => {
     try {
+      if (gpuMode()) {
+        const r = await api("/api/gpu/jobs?limit=50");
+        const n = (r.items || []).filter((j) => ["queued", "running", "importing", "reviewing"].includes(j.status)).length;
+        $("#online").innerHTML = `<span class="dot${n ? " on" : ""}"></span>${n ? `${n} GPU job${n === 1 ? "" : "s"} in progress` : "GPU idle"}`;
+        return;
+      }
       const st = await api("/api/status");
       const n = Object.values(st).filter((x) => ["running", "starting", "reconnecting"].includes(x.state)).length;
       $("#online").innerHTML = `<span class="dot${n ? " on" : ""}"></span>${n} of ${Object.keys(st).length} camera${Object.keys(st).length === 1 ? "" : "s"} running`;
@@ -1928,6 +2204,49 @@
     if (e.key === "Enter" && e.target.value.trim()) { go("#/review?plate=" + encodeURIComponent(e.target.value.trim())); e.target.value = ""; }
   });
 
+  // ---- the phone menu (<= 760 px): a drawer with the whole sidebar. Opens from the Menu button; closes on Escape,
+  // on a tap outside it, on choosing a page, and whenever the page changes. Focus goes into it and back to the button.
+  const phoneMQ = matchMedia("(max-width: 760px)");
+  const sidebar = $(".sidebar"), drawer = $("#side-drawer"), menuBtn = $("#menu-btn"), drawerBack = $("#drawer-back");
+  const menuOpen = () => sidebar.classList.contains("menu-open");
+  const focusables = () => $$("a[href], button:not([disabled]), input, select", drawer).filter((el) => el.offsetParent !== null);
+  function menuKey(e) {
+    if (e.key === "Escape") { e.preventDefault(); closeMenu(true); return; }
+    if (e.key !== "Tab") return;
+    const f = focusables();                       // keep Tab inside the open drawer
+    if (!f.length) return;
+    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+  }
+  function openMenu() {
+    sidebar.classList.add("menu-open");
+    drawerBack.hidden = false;
+    menuBtn.setAttribute("aria-expanded", "true");
+    drawer.setAttribute("role", "dialog"); drawer.setAttribute("aria-modal", "true"); drawer.setAttribute("aria-label", "Menu");
+    document.addEventListener("keydown", menuKey);
+    setTimeout(() => { const a = $("#nav a.active", drawer) || focusables()[0]; if (a) a.focus(); }, 30);
+  }
+  function closeMenu(returnFocus) {
+    if (!menuOpen()) return;
+    sidebar.classList.remove("menu-open");
+    drawerBack.hidden = true;
+    menuBtn.setAttribute("aria-expanded", "false");
+    ["role", "aria-modal", "aria-label"].forEach((a) => drawer.removeAttribute(a));
+    document.removeEventListener("keydown", menuKey);
+    if (returnFocus) menuBtn.focus();
+  }
+  menuBtn.addEventListener("click", () => (menuOpen() ? closeMenu(true) : openMenu()));
+  drawerBack.addEventListener("click", () => closeMenu(true));
+  drawer.addEventListener("click", (e) => { if (e.target.closest("a[href]")) closeMenu(false); });
+  // Who is signed in sits in the phone's top bar, and back in the dashboard's top bar on a wider screen.
+  const placeWho = () => {
+    (phoneMQ.matches ? $("#phone-session") : $(".topbar")).appendChild($("#who-box"));
+    if (!phoneMQ.matches) closeMenu(false);
+  };
+  phoneMQ.addEventListener("change", placeWho);
+  placeWho();
+  window.addEventListener("hashchange", () => closeMenu(false));
+
   window.addEventListener("hashchange", route);
   window.addEventListener("DOMContentLoaded", async () => {
     try { state.me = await api("/api/me"); } catch (e) { return; }          // 401 already redirected
@@ -1935,11 +2254,16 @@
     if (state.me.role === "driver") { location.href = "/portal"; return; }
     $("#who-box").hidden = false;
     $("#who-name").textContent = state.me.name || state.me.username || "";
-    $("#who-role").textContent = state.me.role === "admin" ? "Administrator" : "Traffic controller";
+    $("#who-role").textContent = state.me.role === "admin" ? "Administrator" : "Traffic police";
     $("#nav-admin").hidden = !isAdmin();
     $("#nav-payments").hidden = !isAdmin();
-    $("#signout").onclick = async () => { await api("/api/logout", { method: "POST" }); location.href = "/login"; };
-    try { state.meta = await api("/api/meta"); } catch (e) { $("#main").innerHTML = `<div class="card errors">Server not reachable: ${esc(e.message)}</div>`; return; }
+    $("#signout").onclick = async () => {
+      const b = $("#signout");
+      b.disabled = true; b.textContent = "Signing out…"; $("#signout-err").textContent = "";
+      try { await api("/api/logout", { method: "POST" }); location.href = "/login"; }
+      catch (e) { b.disabled = false; b.textContent = "Sign out"; $("#signout-err").textContent = "Could not sign out: " + e.message; }
+    };
+    try { state.meta = await api("/api/meta"); } catch (e) { $("#main").innerHTML = `<div class="card errors">The server is not answering: ${esc(e.message)}<br>Reload the page in a minute.</div>`; return; }
     if (state.meta.lan_url) $("#lan-url").innerHTML = `Phone / LAN: <a href="${esc(state.meta.lan_url)}">${esc(state.meta.lan_url.replace("http://", ""))}</a>`;
     connectEvents();
     refreshPending();

@@ -1,0 +1,15 @@
+bd_vehicles_best.pt
+models/plate_detector.onnx
+models/bd_plate_chars.pt
+models/bd_plate_ocr_v4_best.pt
+models/helmet_cls.pt
+tools/field_test.py
+vehicle_tracker.py
+violations/**/*.py
+surveillance/__init__.py
+surveillance/anpr.py
+surveillance/camera_motion.py
+surveillance/detector.py
+surveillance/fieldtest/**/*.py
+serverless/*.py
+serverless/requirements.txt

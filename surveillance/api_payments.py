@@ -94,6 +94,10 @@ def build(store, data_dir, current_user, require, controller="controller", admin
         row = reg.by_plate(store, plate)
         return (row or {}).get("email", "")
 
+    def notice_to(plate):
+        """Where a citation's emails go: the test driver in demo mode (no plate matching), else the plate's owner."""
+        return cit.demo_recipient(env) or owner_email(plate)
+
     # ------------------------------------------------------------ emails
     def on_issued(c, v):
         """Citation-issued email to the registered owner. No evidence is attached: the evidence is for the portal."""
@@ -103,14 +107,16 @@ def build(store, data_dir, current_user, require, controller="controller", admin
             window = disputes_mod.WINDOW_DAYS
             lines = [f"A traffic citation has been issued against vehicle {plate or '(plate unreadable)'}.", "",
                      f"Case number: {c['citation_no']}", f"Violation: {(v or {}).get('title') or pay.citation_code(c)}",
-                     f"Issued: {c['issued_at'].replace('T', ' ')}", f"Fine: {cit.fine_text(amount)}", "",
-                     "What you can do", f"  - Dispute it within {window} days of issue: sign in to the portal, open the "
+                     f"Issued: {c['issued_at'].replace('T', ' ')}", f"Fine: {cit.fine_text(amount)}", ""]
+            if (c.get("explanation") or "").strip():
+                lines += ["What happened", c["explanation"].strip(), ""]
+            lines += ["What you can do", f"  - Dispute it within {window} days of issue: sign in to the portal, open the "
                      "case, look at the evidence and press Dispute. A member of staff decides.",
                      "  - Pay it online from the same page once the amount is set and no dispute is open.",
                      f"  Portal: {portal_link()}", "",
                      "Quote the case number if you contact the traffic authority.",
                      "This message contains no photographs or video; they are shown on the portal after you sign in."]
-            mail.enqueue("citation_issued", owner_email(plate), f"Traffic citation {c['citation_no']}",
+            mail.enqueue("citation_issued", notice_to(plate), f"Traffic citation {c['citation_no']}",
                          "\n".join(lines), related=c["citation_no"])
         except Exception as e:      # an email problem must never undo or block issuing the citation
             print(f"[payments] citation email not queued: {e}")
@@ -125,7 +131,7 @@ def build(store, data_dir, current_user, require, controller="controller", admin
                        else "not accepted: the citation stands and payment is due again")
             body = (f"Your dispute of citation {c['citation_no']} has been decided.\n\nDecision: {verdict}.\n"
                     f"Reason given: {d['decision_reason']}\n\nPortal: {portal_link()}\n")
-            mail.enqueue("dispute_decided", owner_email(plate), f"Dispute decided: {c['citation_no']}", body,
+            mail.enqueue("dispute_decided", notice_to(plate), f"Dispute decided: {c['citation_no']}", body,
                          related=c["citation_no"])
         except Exception as e:
             print(f"[payments] dispute email not queued: {e}")
@@ -282,11 +288,17 @@ def build(store, data_dir, current_user, require, controller="controller", admin
         return {"ok": True}
 
     # -- the driver's own citations
+    def my_plates(u):
+        """Plates a driver may pay for: the portal's own set (server.py `_my_plate_keys`) - verified vehicles, registry
+        plates for their licence or email, and the plate of a citation the automatic reviewer addressed to them."""
+        return set(reg.driver_plate_keys(store, u)) | store.recipient_plate_keys(u["user_id"])
+
     def my_citation(no, u):
-        """The citation if it is on one of this driver's plates, else the same 404 as for a number that does not exist."""
+        """The citation if it is on one of this driver's plates or was addressed to their account, else the same 404
+        as for a number that does not exist."""
         c = store.citation(no) if cit.NUMBER_RE.match(no or "") else None
-        mine = reg.driver_plate_keys(store, u)
-        if not c or disputes_mod.owner_plate_key(c, store.violation(c["violation_id"])) not in mine:
+        addressed = bool(c) and c.get("recipient_user_id") is not None and c["recipient_user_id"] == u["user_id"]
+        if not c or not (addressed or disputes_mod.owner_plate_key(c, store.violation(c["violation_id"])) in my_plates(u)):
             if c:
                 store.audit(u, "portal.denied", "citation", no, "payment or invoice for a citation that is not the driver's", who(u))
             raise HTTPException(404, "No such citation")
@@ -294,7 +306,11 @@ def build(store, data_dir, current_user, require, controller="controller", admin
 
     @router.get("/api/portal/citations/states")
     def my_states(user=Depends(drv)):
-        rows, _ = store.violations_for_plates(sorted(reg.driver_plate_keys(store, user)), limit=200, offset=0)
+        rows, _ = store.violations_for_plates(sorted(my_plates(user)), limit=200, offset=0)
+        seen = {r["citation_no"] for r in rows}
+        # A citation addressed to this account whose plate is blank matches no plate; the recipient column finds it.
+        mine, _ = store.violations_for_recipient(user["user_id"], limit=200)
+        rows = rows + [r for r in mine if r["citation_no"] not in seen]
         return {"items": {r["citation_no"]: pay.payment_state(store, store.citation(r["citation_no"]))
                           for r in rows if r.get("citation_no")}}
 

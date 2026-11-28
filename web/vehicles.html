@@ -10,28 +10,31 @@
 </head>
 <body class="vehicles-page">
   <header class="v-top">
-    <a class="btn small ghost" href="/">&larr; Dashboard</a>
+    <a class="btn small ghost" href="/">&larr; Back to dashboard</a>
     <h1>Passed vehicles</h1>
     <span class="spacer"></span>
-    <a class="btn small ghost" href="/query">Ask</a>
+    <a class="btn small ghost" href="/query">Ask the cameras</a>
     <a class="btn small ghost" href="/storage">Storage</a>
+    <div data-session></div>
   </header>
   <main class="v-main">
     <section class="card" aria-labelledby="find-h">
       <h2 id="find-h" class="sr">Search</h2>
       <div class="v-pickers">
         <label>Camera <select id="camera"><option value="">All cameras</option></select></label>
-        <label>Run <select id="run" disabled><option value="">Newest</option></select></label>
+        <label>Analysis <select id="run" disabled><option value="">Latest</option></select></label>
         <label>Plate status <select id="status"><option value="">Any</option></select></label>
       </div>
       <form id="search" class="v-search" autocomplete="off">
-        <input id="q" type="search" maxlength="120" placeholder="plate, class, colour, #track or g12 for a global id" aria-label="Search">
-        <button class="btn primary" type="submit">List</button>
+        <input id="q" type="search" maxlength="120" placeholder="Plate, class or colour…" aria-label="Search passed vehicles" aria-describedby="q-tip"
+               autocomplete="off" spellcheck="false" enterkeyhint="search">
+        <button class="btn primary" type="submit">Search</button>
         <button class="btn" id="find" type="button" title="Search every camera and say where each vehicle was last seen">Find anywhere</button>
-        <a class="btn" id="csv" href="#" download>CSV</a>
+        <a class="btn" id="csv" href="#" download>Download CSV</a>
       </form>
-      <p class="muted small" id="note">Loading&hellip;</p>
-      <div class="v-chips" id="status-chips" aria-label="Plate results in this selection"></div>
+      <p class="muted small" id="q-tip" style="margin:6px 0 0">Tip: <b>#12</b> finds vehicle 12 on the chosen camera; <b>g12</b> finds cross-camera ID 12.</p>
+      <p class="muted small" id="note" role="status">Loading&hellip;</p>
+      <div class="v-chips" id="status-chips" role="group" aria-label="Filter by plate result"></div>
     </section>
 
     <section class="card hidden" id="found-card" aria-live="polite">
@@ -43,7 +46,7 @@
     <section class="v-cols">
       <div class="card flush v-list-card">
         <table class="list v-table" id="table" aria-label="Passed vehicles">
-          <thead><tr><th>Photo</th><th>Vehicle</th><th>Class</th><th>Colour</th><th>Plate</th><th>First seen</th><th>Last seen</th><th>Global id</th></tr></thead>
+          <thead><tr><th>Photo</th><th>Vehicle</th><th>Class</th><th>Colour</th><th>Plate</th><th>First seen</th><th>Last seen</th><th>Cross-camera ID</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="v-pager"><button class="btn small" id="prev" type="button">Previous</button>
@@ -54,6 +57,7 @@
     </section>
   </main>
   <div id="toast" class="v-toast hidden" role="status"></div>
+  <script src="/static/session.js"></script>
   <script src="/static/vehicles.js"></script>
 </body>
 </html>

@@ -15,3 +15,5 @@ fastapi>=0.109,<1
 uvicorn[standard]>=0.27,<1
 python-multipart>=0.0.7,<1      # video uploads
 pydantic>=2.6,<3
+google-auth>=2.20,<3             # verifies "Sign in with Google" ID tokens (only used when GOOGLE_CLIENT_ID is set)
+requests>=2.31,<3                # google-auth's transport for fetching Google's signing keys

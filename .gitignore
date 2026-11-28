@@ -71,3 +71,24 @@ models/bd_vehicles_*.onnx
 # Per-instance VLM settings written by the admin page
 data/vlm_settings.json
 data/outbox/
+
+
+#azure
+ADMIN_PASSWORD
+
+# Field-test data: 8K videos, results, plate crops, and the plate labels (Dataset02/labels/ holds real plate
+# numbers, which identify vehicle owners: personal data, never commit; back it up privately instead)
+Dataset02/
+*.labels.jsonl
+plate_labels/
+
+# TLS keys and certificates, wherever they end up (the plate labeller keeps its own in ~/.config/dhaka-traffic/label/)
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# Local-only Claude Code settings, and model weights handed over as zips (the .pt itself lives in models/)
+.claude/settings.local.json
+/*.zip

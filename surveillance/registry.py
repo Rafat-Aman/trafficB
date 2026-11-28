@@ -8,8 +8,9 @@ can own a car long before they have ever opened the portal.
 Two uses
     * the owner's email for the notice (citation issued) and the receipt;
     * a second way for a driver to be matched to a plate: the registry row that carries the driver's licence
-      number counts as that driver's vehicle, in addition to the plates they claimed and an administrator verified.
-      Only an administrator can write the registry, so this adds no way for a driver to claim a plate on their own.
+      number, or the email of the Google account they signed in with, counts as that driver's vehicle, in addition
+      to the plates they claimed and an administrator verified. Only an administrator can write the registry, so
+      this adds no way for a driver to claim a plate on their own.
 
 CSV import is always previewed first (dry run: what would be added, changed, left alone, or refused, with a
 reason per line) and only then applied, and only for the lines that were valid.
@@ -224,9 +225,28 @@ def plates_for_licence(store, licence_no):
     return [r["plate_key"] for r in rows if licence_key(r["licence_no"]) == key]
 
 
+def plates_for_email(store, email):
+    """Plate keys the registry attaches to an owner's email (empty if the email is blank).
+
+    Only an administrator writes registry emails, and a driver's account email is either set by an administrator
+    or is the address Google confirmed the driver controls, so matching on it gives a driver nothing they could
+    have typed in themselves."""
+    email = (email or "").strip().lower()
+    if not email:
+        return []
+    sql = "SELECT plate_key FROM owner_registry WHERE email=?"
+    try:
+        rows = store.q(sql, (email,))
+    except sqlite3.OperationalError:  # same as plates_for_licence: the table may not exist on this store yet
+        ensure_schema(store)
+        rows = store.q(sql, (email,))
+    return [r["plate_key"] for r in rows]
+
+
 def driver_plate_keys(store, user):
     """Every plate a signed-in driver may act on: their verified claimed vehicles plus the registry's plates for
-    their licence number."""
+    their licence number and for their account email."""
     keys = {v["plate_key"] for v in store.vehicles_of(user["user_id"], verified_only=True)}
     keys.update(plates_for_licence(store, user.get("licence_no")))
+    keys.update(plates_for_email(store, user.get("email")))
     return keys

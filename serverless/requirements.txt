@@ -1,0 +1,11 @@
+# Python packages the Runpod worker installs on top of the stock image (torch and CUDA are already inside it).
+# serverless/start.sh keeps the same list inline (the bundle only arrives with a job, after start.sh has run);
+# tests/test_serverless_worker.py checks the two stay identical. Pins as in tools/pod_setup.sh: onnxruntime-gpu 1.22
+# because newer builds need CUDA 13 and silently fall back to the CPU.
+runpod>=1.7,<2
+ultralytics==8.4.187
+lap
+onnx
+onnxruntime-gpu==1.22.0
+imageio-ffmpeg
+gdown

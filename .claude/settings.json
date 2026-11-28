@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "ClaudeInChromeDomain(console.cloud.google.com)",
+      "ClaudeInChromeDomain(trafficbd.me)",
+      "mcp__claude-in-chrome__tabs_context_mcp",
+      "ClaudeInChromeDomain(console.runpod.io)",
+      "mcp__claude-in-chrome__tabs_create_mcp",
+      "ClaudeInChromeDomain(www.alibabacloud.com)",
+      "ClaudeInChromeDomain(modelstudio.console.alibabacloud.com)",
+      "ClaudeInChromeDomain(127.0.0.1:8765)",
+      "ClaudeInChromeDomain(www.scimagojr.com)",
+      "ClaudeInChromeDomain(localhost:18080)",
+      "ClaudeInChromeDomain(127.0.0.1:8099)"
+    ]
+  }
+}

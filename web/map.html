@@ -10,12 +10,12 @@
 </head>
 <body class="map-page">
   <header class="map-top">
-    <a class="btn small ghost" href="/">&larr; Dashboard</a>
+    <a class="btn small ghost" href="/">&larr; Back to dashboard</a>
     <h1>Camera map</h1>
     <span class="muted small" id="provider-note"></span>
     <span class="spacer"></span>
     <label class="small secondary">Speeds from
-      <select id="window">
+      <select id="window" aria-label="Speeds from">
         <option value="all">all recorded data</option>
         <option value="3600">the last hour</option>
         <option value="86400">the last 24 hours</option>
@@ -25,6 +25,7 @@
     <label class="small secondary hidden" id="net-wrap" title="Optimiser network: camera measurements plus Google travel times where no camera looks. Shown only on a Google map (Google terms)."><input type="checkbox" id="net-overlay"> Optimiser network (with Google times)</label>
     <a class="btn small ghost" href="/city">3D city</a>
     <span class="small secondary" id="who"></span>
+    <div data-session></div>
   </header>
   <div class="map-body">
     <div id="map" role="application" aria-label="Map of cameras"></div>
@@ -39,6 +40,7 @@
     </aside>
   </div>
   <div id="toast" class="map-toast hidden" role="status"></div>
+  <script src="/static/session.js"></script>
   <script src="/static/map.js"></script>
 </body>
 </html>

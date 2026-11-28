@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Plate labelling · sign in</title>
+<link rel="stylesheet" href="/static/label.css">
+</head>
+<body class="login">
+<main class="card">
+  <h1>Plate labelling</h1>
+  <form id="login">
+    <input type="text" name="username" value="plate-labeller" autocomplete="username" hidden>
+    <label for="pw">Password</label>
+    <input id="pw" name="password" type="password" autocomplete="current-password" required autofocus>
+    <button type="submit" class="primary">Sign in</button>
+    <p id="msg" class="err" role="alert"></p>
+  </form>
+</main>
+<script src="/static/login.js"></script>
+</body>
+</html>

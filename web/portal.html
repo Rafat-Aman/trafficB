@@ -1,16 +1,23 @@
 <!doctype html>
-<html lang="en"><head>
+<html lang="en" data-i18n-title="p.title"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>My citations · Dhaka Traffic Surveillance</title>
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/portal.css">
-<link rel="icon" type="image/svg+xml" href="/static/favicon.svg"></head>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<script src="/static/i18n.js"></script></head>
 <body><div class="p-wrap">
-  <div class="p-head">
-    <h1>My citations</h1><span class="spacer" style="flex:1"></span>
-    <span class="small muted" id="who"></span>
-    <button class="btn small" id="out">Sign out</button>
-  </div>
-  <div id="body"><div class="card empty">Loading…</div></div>
+  <div class="p-bar"><div data-lang-switch></div></div>
+  <header class="p-head">
+    <div class="p-title"><h1 data-i18n="p.h1">My citations</h1>
+      <p class="p-lead" data-i18n="p.lead">Fines issued to you or to your vehicles. Open one to see the photos and the video, then pay it or dispute it.</p></div>
+    <div class="session">
+      <span class="session-who"><span class="sr-only" data-i18n="s.signedinas">Signed in as </span><b id="who" translate="no"></b><span class="session-role" data-i18n="role.driver">Driver</span></span>
+      <button class="btn small" id="out" type="button" data-i18n="s.signout">Sign out</button>
+      <span class="session-err" id="out-err" role="alert"></span>
+    </div>
+  </header>
+  <main id="body"><div class="card empty" role="status" data-i18n="p.loading">Loading…</div></main>
+  <footer class="p-foot"><a href="/privacy" data-i18n="privacy">Privacy</a></footer>
 </div>
 <script src="/static/portal.js"></script></body></html>

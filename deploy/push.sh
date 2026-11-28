@@ -5,7 +5,8 @@
 #
 # Copies the folder as it is on disk, uncommitted changes included, so there is no need to commit or push to GitHub
 # first. Also copies the gitignored weights the server needs (ONNX detector exports, ReID .pth). Never copies:
-# .venv, raw footage (videos/, *.mp4), the local data/ folder, the multi-GB VLM weights or vendor/.
+# .venv, raw footage (videos/, *.mp4), the local data/ folder, the multi-GB VLM weights or vendor/, the laptop's
+# field-test footage and results (Dataset02/), the publication drafts, .claude/ and archives (*.zip, *.tar).
 #
 # The first time, follow with:  ssh <host> bash dhaka-traffic/deploy/setup.sh <host name>
 # After that, this script alone updates the code (and Python packages, if requirements.txt changed) and restarts.
@@ -26,10 +27,11 @@ cd "$(dirname "$0")/.."
 rsync -az --delete --info=progress2 --chmod=D755,F644 \
     --exclude=/.git/ --exclude=/.venv/ --exclude=__pycache__/ --exclude=.pytest_cache/ \
     --exclude=/data/ --exclude=/videos/ --exclude=/runs/ --exclude=/vendor/ --exclude=/API \
+    --exclude=/Dataset02/ --exclude=/publications/ --exclude=/.claude/ --exclude='*.zip' --exclude='*.tar' \
     --exclude='/models/vlm/*.gguf' --exclude='/models/vlm/*.sha256ok' \
     --exclude='*.mlpackage/' \
     --exclude='*.mp4' --exclude='*.avi' --exclude='*.mov' --exclude='*.mkv' --exclude='*.webm' \
-    --exclude=.env --exclude=.DS_Store \
+    --exclude=.env --exclude=.DS_Store --exclude=/ADMIN_PASSWORD \
     ./ "$HOST:dhaka-traffic/"
 
 ssh "$HOST" 'set -e

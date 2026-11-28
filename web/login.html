@@ -1,8 +1,9 @@
 <!doctype html>
-<html lang="en"><head>
+<html lang="en" data-i18n-title="l.title"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Dhaka Traffic Surveillance</title>
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/i18n.js"></script>
 <style>
   .auth-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
   .auth { width: 100%; max-width: 420px; }
@@ -22,86 +23,197 @@
   .demo-code { font-size: 25px; letter-spacing: 7px; font-weight: 700; text-align: center;
                padding: 9px; background: var(--surface-3); border-radius: 7px; margin: 9px 0; }
   .foot { text-align: center; font-size: 12px; color: var(--text-muted); margin-top: 15px; line-height: 1.5; }
+  .foot a { color: inherit; }
+  #g-btn { display: flex; justify-content: center; min-height: 44px; }
+  .g-note { font-size: 12px; color: var(--text-muted); text-align: center; margin-top: 8px; line-height: 1.45; }
+  .or { display: flex; align-items: center; gap: 10px; margin: 16px 0; color: var(--text-muted); font-size: 12px; }
+  .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--border, var(--surface-3)); }
+  .auth input { font-size: 16px; }            /* 16 px: phones do not zoom the page when the field is tapped */
+  .linkish { background: none; border: 0; padding: 6px 0; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; }
+  .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .auth-top { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 </style>
 <link rel="icon" type="image/svg+xml" href="/static/favicon.svg"></head>
 <body><div class="auth-wrap"><div class="auth">
-  <h1>Dhaka Traffic Surveillance</h1>
-  <div class="sub">Sign in to continue.</div>
+  <div class="auth-top"><div data-lang-switch></div></div>
+  <h1 data-i18n="l.h1">Dhaka Traffic Surveillance</h1>
+  <div class="sub" data-i18n="l.sub">Sign in to continue.</div>
   <div class="card">
-    <div class="tabs">
-      <button id="t-driver" class="on">I am a driver</button>
-      <button id="t-staff">Traffic police</button>
+    <div id="g-block" hidden>
+      <div id="g-btn"></div>
+      <div class="g-note" id="g-note" data-i18n="l.gnew">New here? Signing in with Google creates your driver account.</div>
+      <div class="or" id="g-or" data-i18n="l.or">or</div>
     </div>
-    <div id="msg"></div>
+    <div id="others">
+    <div class="tabs" role="group" aria-label="Who is signing in" data-i18n-attr="aria-label:l.who">
+      <button type="button" id="t-driver" class="on" aria-pressed="true" data-i18n="l.tdriver">I am a driver</button>
+      <button type="button" id="t-staff" aria-pressed="false" data-i18n="l.tstaff">Traffic police / staff</button>
+    </div>
+    <div id="msg" aria-live="polite"></div>
 
-    <form id="f-driver">
-      <label class="field">Driving licence number
-        <input id="licence" autocomplete="username" placeholder="e.g. DK-1234567" autofocus></label>
+    <form id="f-driver" novalidate>
+      <label class="field"><span data-i18n="l.licence">Driving licence number</span>
+        <input id="licence" name="username" autocomplete="username" placeholder="e.g. DK-1234567…" data-i18n-attr="placeholder:l.licenceph" spellcheck="false"
+               autocapitalize="characters" enterkeyhint="send"></label>
       <div id="code-step" hidden>
         <div id="code-shown"></div>
-        <label class="field">The 6-digit code sent to your mobile
-          <input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000"></label>
+        <label class="field"><span data-i18n="l.code">The 6-digit code sent to your mobile</span>
+          <input id="code" name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="000000"
+                 spellcheck="false" enterkeyhint="go"></label>
       </div>
       <button class="btn primary" id="driver-go" type="submit">Send me a code</button>
+      <button class="linkish" id="restart" type="button" hidden data-i18n="l.restart">Use a different licence number</button>
     </form>
 
-    <form id="f-staff" hidden>
-      <label class="field">Username<input id="username" autocomplete="username"></label>
-      <label class="field">Password<input id="password" type="password" autocomplete="current-password"></label>
-      <button class="btn primary" type="submit">Sign in</button>
+    <form id="f-staff" hidden novalidate>
+      <label class="field"><span data-i18n="l.user">Username</span><input id="username" name="username" autocomplete="username" spellcheck="false" autocapitalize="none"></label>
+      <label class="field"><span data-i18n="l.pass">Password</span><input id="password" name="password" type="password" autocomplete="current-password"></label>
+      <button class="btn primary" id="staff-go" type="submit" data-i18n="l.signin">Sign in</button>
     </form>
+    </div>
   </div>
-  <div class="foot">Your licence number identifies you; the code is what signs you in.<br>
-    We never ask for it by phone or message.</div>
+  <div class="foot"><span id="foot-licence"><span data-i18n-html="l.foot">Your licence number identifies you; the code is what signs you in.<br>
+    We never ask for it by phone or message.</span> · </span><a href="/privacy" data-i18n="privacy">Privacy</a></div>
 </div></div>
 <script>
 (() => {
   const $ = (s) => document.querySelector(s);
-  const show = (text, kind = "err") => { $("#msg").innerHTML = text ? `<div class="msg ${kind}">${text}</div>` : ""; };
+  const T = (k, v) => I18N.t(k, v);
+  // Messages go in as text, never as markup: some of them come from the server.
+  const show = (text, kind = "err") => {
+    const box = $("#msg");
+    box.textContent = "";
+    if (!text) return;
+    const d = document.createElement("div");
+    d.className = "msg " + kind;
+    if (kind === "err") d.setAttribute("role", "alert");
+    d.textContent = text;
+    box.appendChild(d);
+  };
   let stage = "licence";
 
   async function post(url, body) {
-    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
-                                 body: JSON.stringify(body) });
+    let r;
+    try {
+      r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    } catch (e) { throw new Error(T("err.offline")); }
     let data = {}; try { data = await r.json(); } catch (e) { /* no body */ }
-    if (!r.ok) throw new Error(data.detail || `${r.status} ${r.statusText}`);
+    if (!r.ok) {        // the server's own reason stays as it is written (English); the page's own words follow the switch
+      throw new Error((typeof data.detail === "string" && data.detail) || (r.status >= 500 ? T("err.server") : T("l.fail", { n: r.status })));
+    }
     return data;
   }
+  // The button says what is happening while a request runs, and cannot be pressed twice.
+  async function busy(btn, text, fn, restore) {
+    btn.disabled = true; btn.textContent = text;
+    try { return await fn(); } finally { btn.disabled = false; restore(); }
+  }
+  // The driver button's words depend on the step: "Send me a code" first, then "Sign in".
+  const label = () => { $("#driver-go").textContent = T(stage === "code" ? "l.signin" : "l.sendcode"); };
+  label();
   const tab = (driver) => {
     $("#t-driver").classList.toggle("on", driver); $("#t-staff").classList.toggle("on", !driver);
+    $("#t-driver").setAttribute("aria-pressed", String(driver)); $("#t-staff").setAttribute("aria-pressed", String(!driver));
     $("#f-driver").hidden = !driver; $("#f-staff").hidden = driver; show("");
+    if (fine) (driver ? $(stage === "code" ? "#code" : "#licence") : $("#username")).focus();
   };
+  // Put the cursor in the first box on a computer; on a phone that would pop the keyboard over the page.
+  const fine = matchMedia("(pointer: fine)").matches;
+  I18N.onChange(() => { if (!$("#driver-go").disabled) label(); });
+  if (fine) $("#licence").focus();
   $("#t-driver").onclick = () => tab(true);
   $("#t-staff").onclick = () => tab(false);
 
   $("#f-driver").onsubmit = async (e) => {
     e.preventDefault();
-    const licence = $("#licence").value.trim();
+    const licence = $("#licence").value.trim(), go = $("#driver-go");
+    if (go.disabled) return;
+    if (!licence) { show(T("l.needlicence")); $("#licence").focus(); return; }
     try {
       if (stage === "licence") {
-        const r = await post("/api/login/code", { licence_no: licence });
+        const r = await busy(go, T("l.sending"), () => post("/api/login/code", { licence_no: licence }), label);
         stage = "code";
         $("#code-step").hidden = false;
-        $("#driver-go").textContent = "Sign in";
+        $("#restart").hidden = false;
+        label();
         $("#licence").readOnly = true;
         $("#code").focus();
         show(r.message, "ok");
-        if (r.demo_code) $("#code-shown").innerHTML =
-          `<div class="demo-code">${r.demo_code}</div><div class="sub">Shown because this server is in
-           demonstration mode. A hosted one sends it by SMS and never displays it.</div>`;
+        if (r.demo_code) {
+          $("#code-shown").innerHTML = `<div class="demo-code" translate="no"></div><div class="sub" data-i18n="l.demo"></div>`;
+          I18N.apply($("#code-shown"));
+          $("#code-shown .demo-code").textContent = r.demo_code;
+        }
       } else {
-        await post("/api/login/verify", { licence_no: licence, code: $("#code").value.trim() });
+        const code = $("#code").value.replace(/\s+/g, "");
+        if (!/^\d{6}$/.test(code)) { show(T("l.needcode")); $("#code").focus(); return; }
+        await busy(go, T("l.signingin"), () => post("/api/login/verify", { licence_no: licence, code }), label);
+        go.disabled = true; go.textContent = T("l.opening");
         location.href = "/portal";
       }
     } catch (err) { show(err.message); }
   };
+  // Typed the wrong licence number? Start again without reloading the page.
+  $("#restart").onclick = () => {
+    stage = "licence";
+    $("#code-step").hidden = true; $("#restart").hidden = true; $("#code-shown").textContent = "";
+    $("#code").value = ""; $("#licence").readOnly = false; label();
+    show(""); $("#licence").focus(); $("#licence").select();
+  };
 
   $("#f-staff").onsubmit = async (e) => {
     e.preventDefault();
+    const go = $("#staff-go");
+    if (go.disabled) return;
+    if (!$("#username").value.trim() || !$("#password").value) {
+      show(T("l.needboth")); $(!$("#username").value.trim() ? "#username" : "#password").focus(); return;
+    }
     try {
-      await post("/api/login", { username: $("#username").value.trim(), password: $("#password").value });
+      await busy(go, T("l.signingin"), () => post("/api/login", { username: $("#username").value.trim(), password: $("#password").value }),
+                 () => { go.textContent = T("l.signin"); });
+      go.disabled = true; go.textContent = T("l.openingdash");
       location.href = "/";
-    } catch (err) { show(err.message); }
+    } catch (err) { show(err.message); $("#password").select(); }
   };
+
+  // Sign in with Google: only when the server has a client id. Google's script draws its own button and hands
+  // back a signed ID token, which the server verifies before it signs anyone in.
+  async function onGoogle(resp) {
+    try {
+      const r = await post("/api/login/google", { credential: resp.credential });
+      location.href = r.role === "driver" ? "/portal" : "/";
+    } catch (err) { show(err.message); }
+  }
+  // Google is the only way in (LOGIN_METHODS=google): show just its button and say the site is invite-only. The
+  // password and licence/OTP forms are hidden; the server refuses those routes anyway.
+  function googleOnly() {
+    for (const id of ["#others", "#g-or", "#foot-licence"]) $(id).classList.add("hidden");
+    $("#g-note").dataset.i18n = "l.invite";
+    $("#g-note").textContent = T("l.invite");
+    $("#g-block").hidden = false;
+  }
+  fetch("/api/login/options").then((r) => r.json()).then((o) => {
+    const methods = Array.isArray(o.methods) ? o.methods : [];
+    if (methods.length === 1 && methods[0] === "google") googleOnly();
+    if (!o.google_client_id) return;
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client";
+    s.async = true;
+    s.onload = () => {
+      google.accounts.id.initialize({ client_id: o.google_client_id, callback: onGoogle, ux_mode: "popup",
+                                      auto_select: false, cancel_on_tap_outside: true });
+      $("#g-block").hidden = false;
+      // Google draws its own button, in the page's language; it is drawn again when the language changes.
+      const draw = () => {
+        const width = Math.min(400, Math.max(200, $("#g-btn").clientWidth || 320));
+        $("#g-btn").textContent = "";
+        google.accounts.id.renderButton($("#g-btn"), { type: "standard", theme: "outline", size: "large",
+                                                       text: "continue_with", shape: "rectangular", width, locale: I18N.lang() });
+      };
+      draw();
+      I18N.onChange(draw);
+    };
+    document.head.appendChild(s);
+  }).catch(() => { /* no Google button; the other sign-in methods still work */ });
 })();
 </script></body></html>

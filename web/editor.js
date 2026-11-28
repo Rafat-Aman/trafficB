@@ -64,7 +64,7 @@
           </div>
         </div>
         <div class="panel">
-          <div class="card"><div class="row"><input id="note" placeholder="What changed? (optional)" style="flex:1">
+          <div class="card"><div class="row"><input id="note" placeholder="What changed? (optional)…" aria-label="What changed (optional)" autocomplete="off" style="flex:1">
             <button class="btn primary" id="save">Save zones</button></div>
             <div id="check" class="small" style="margin-top:8px"></div></div>
           <div class="card hidden" id="auto-card"></div>
@@ -85,7 +85,7 @@
     async function loadFrame() {
       const t = cam.kind === "file" ? +($("#t").value || 0) : 0;
       frameT = t;
-      $("#hint").textContent = "Loading frame...";
+      $("#hint").textContent = "Loading frame…";
       try {
         const blob = await api(`/api/cameras/${cid}/frame?t=${t}`);
         const url = URL.createObjectURL(blob);
@@ -515,7 +515,7 @@
       return `<div class="field">Hours the lane is in force <span class="hint">– outside them any vehicle may use it</span>
         <label class="row small"><input type="checkbox" id="p-allday" ${allDay ? "checked" : ""}> In force all day</label>
         <div id="p-hours" class="stack ${allDay ? "hidden" : ""}" style="gap:6px">${(z.hours || []).map((h, i) => `<div class="row">
-          <input type="time" value="${esc(h[0])}" data-hr="${i}" data-e="0"> – <input type="time" value="${esc(h[1])}" data-hr="${i}" data-e="1">
+          <input type="time" value="${esc(h[0])}" data-hr="${i}" data-e="0" aria-label="From"> – <input type="time" value="${esc(h[1])}" data-hr="${i}" data-e="1" aria-label="To">
           <button class="btn small ghost" data-hrdel="${i}">Remove</button></div>`).join("")}
           <button class="btn small" id="p-hradd" style="align-self:flex-start">Add time range</button></div></div>`;
     }
@@ -556,7 +556,7 @@
         <div class="field">Kerb no-parking hours (V3) <span class="hint">– also enforced whenever traffic is heavy</span>
           <label class="row small"><input type="checkbox" id="r-allday" ${allDay ? "checked" : ""}> Enforce all day</label>
           <div id="r-peaks" class="stack ${allDay ? "hidden" : ""}" style="gap:6px">${(cfg.peak_hours || []).map((p, i) => `<div class="row">
-            <input type="time" value="${esc(p[0])}" data-pk="${i}" data-e="0"> – <input type="time" value="${esc(p[1])}" data-pk="${i}" data-e="1">
+            <input type="time" value="${esc(p[0])}" data-pk="${i}" data-e="0" aria-label="From"> – <input type="time" value="${esc(p[1])}" data-pk="${i}" data-e="1" aria-label="To">
             <button class="btn small ghost" data-pkdel="${i}">Remove</button></div>`).join("")}
             <button class="btn small" id="r-pkadd" style="align-self:flex-start">Add time range</button></div></div>
         <div class="field">Active rules<div class="stack" style="gap:4px">${ruleList.map((x) => `<label class="row small"><input type="checkbox" data-rule="${x.key}" ${enabled(x.key) ? "checked" : ""}>
