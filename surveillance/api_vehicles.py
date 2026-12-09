@@ -205,8 +205,8 @@ def make_router(store, current_user, require, controller: str = "controller", ad
 
     @router.get("/passed")
     def vehicles_page(user=Depends(current_user)):
-        if user is None:
-            return RedirectResponse("/login", status_code=302)
+        if user is None:            # signed out: the page itself, empty; its data needs a session (web/authgate.js)
+            return FileResponse(page, headers={"Cache-Control": "no-store"})
         if user["role"] not in (controller, admin):
             return RedirectResponse("/portal", status_code=302)
         return FileResponse(page, headers={"Cache-Control": "no-store"})

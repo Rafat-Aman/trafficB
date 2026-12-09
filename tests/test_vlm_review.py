@@ -652,5 +652,13 @@ class ReviewJobTests(Scratch):
         maker.assert_called_once()
 
 
+
+class HelmetTestCases(unittest.TestCase):
+    def test_a_helmet_case_is_never_issued_automatically(self):
+        self.assertNotIn("V6", vr.EXPLAIN)                   # no driver explanation, so it goes to the police
+        self.assertEqual(vr.guard_explanation("V6", "The rider has no helmet on.")[0], "")
+        self.assertIn("V6", vr.RULES)                        # but the AI check still knows what to look for
+
+
 if __name__ == "__main__":
     unittest.main()

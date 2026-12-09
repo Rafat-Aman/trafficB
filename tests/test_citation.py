@@ -1419,7 +1419,8 @@ class NoticeTests(ServerScratch):
 
     def test_the_notice_is_for_staff_only(self):
         anon = self.call("GET", f"/notice/{self.vid}")
-        self.assertEqual((anon[0], anon[1]["location"]), (302, "/login"))
+        self.assertEqual(anon[0], 401)                  # a sign-in prompt, none of the case (test_public_shell)
+        self.assertNotIn(b"DHAKA METRO", anon[2])
         drv = self.call("GET", f"/notice/{self.vid}", self.drv)
         self.assertEqual((drv[0], drv[1]["location"]), (302, "/portal"))
 

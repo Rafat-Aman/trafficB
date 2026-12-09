@@ -85,7 +85,7 @@
     @media print { body { background: #fff; } .page { margin: 0; border: 0; padding: 0; } .actions { display: none; } }
   </style>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <script src="/static/i18n.js"></script>
+  <script src="/static/i18n.js?v=20261209"></script>
 </head>
 <body>
   <div class="actions">
@@ -136,7 +136,8 @@
     <div class="foot"><span data-i18n="n.printed">Printed</span> {{printed}}. <span data-i18n="n.foot">Speed is shown only as a descriptor of the scene and is never the basis of a
       citation. The evidence video clip is kept with case no.</span> <span translate="no">TV-{{id}}</span>.</div>
   </div>
-<script src="/static/session.js"></script>
+<script src="/static/authgate.js?v=20261209"></script>
+<script src="/static/session.js?v=20261209"></script>
 <script>
   // The plain-English explanation written for the driver, when this case's citation has one. It is read from the
   // citation (staff session) so the page template needs no extra field; textContent keeps it text, never markup.

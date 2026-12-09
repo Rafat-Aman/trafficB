@@ -291,7 +291,7 @@ class ApiTests(unittest.TestCase):
 
     def test_page_redirects(self):
         status, _, _ = asgi_call(self.app, "GET", "/map")
-        self.assertEqual(status, 302)
+        self.assertEqual(status, 200)  # signed out: the empty page (web/authgate.js), not a redirect
         for role, ok in (("driver", False), ("controller", True), ("admin", True)):
             s, h, body = asgi_call(self.app, "GET", "/map", {"x-role": role})
             self.assertEqual(s, 200 if ok else 302, role)

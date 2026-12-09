@@ -841,7 +841,7 @@ class HttpTests(WorldCase):
         self.assertEqual(self.call("POST", "/api/query/index/rebuild", "controller", {})[0], 403)
         self.assertEqual(self.call("POST", "/api/query/index/rebuild", "driver", {})[0], 403)
         self.assertEqual(self.call("GET", "/query", "driver")[0], 302)
-        self.assertEqual(self.call("GET", "/query", None)[0], 302)
+        self.assertEqual(self.call("GET", "/query", None)[0], 200)  # signed out: the empty page (web/authgate.js), not a redirect
         self.assertEqual(self.call("GET", "/query", "controller")[0], 200)
 
     def test_ask_returns_answer_segments_and_parse(self):

@@ -44,7 +44,7 @@ def cmd_split(a):
     if path.exists() and not a.resplit:
         print_split(L.load_split(path))
         return
-    if path.exists() and L.LabelStore(a.labels / "plates.jsonl").latest:
+    if path.exists() and L.LabelStore(a.labels / "plates.jsonl", repair=False).latest:
         sys.exit("Labels already exist: the split can no longer change (a road must never move between sets).")
     videos = L.survey(a.results, a.videos, a.min_width, a.max_width)
     print_split(L.save_split(path, videos, L.choose_split(videos), a.min_width, a.max_width))
@@ -116,7 +116,7 @@ def cmd_status(a):
     print_split(split_info)
     items = L.build_items(a.results, split_info)
     queues = {s: L.order(items, s) for s in L.SPLITS}
-    store = L.LabelStore(a.labels / "plates.jsonl")
+    store = L.LabelStore(a.labels / "plates.jsonl", repair=False)
     print("\nLabels:")
     for split, s in L.summary(items, queues, store).items():
         extra = f", digits differ from the model on {s['digits_differ_from_v4']}" if split == "train" else ""

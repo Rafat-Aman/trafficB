@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · Dhaka Traffic Surveillance</title>
+<link rel="stylesheet" href="/static/app.css?v=20261209">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<!-- Served (401) in place of a page whose whole content is protected data: a printed notice, a GPU run's report.
+     Nothing of the case is in it. After signing in, the page loads again, now with the session. -->
+<style>
+  .lk-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+  .lk { width: 100%; max-width: 440px; }
+  .lk h1 { font-size: 20px; margin: 0 0 12px; }
+  .lk .foot { text-align: center; font-size: 12px; color: var(--text-muted); margin-top: 14px; }
+  .lk .foot a { color: inherit; }
+</style></head>
+<body><div class="lk-wrap"><div class="lk">
+  <h1>{{title}}</h1>
+  <div id="slot"></div>
+  <div class="foot"><a href="/">Control room</a> · <a href="/privacy">Privacy</a></div>
+</div></div>
+<script src="/static/authgate.js?v=20261209"></script>
+<script>
+  (() => {
+    try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }
+    AuthGate.prompt(document.getElementById("slot"), "This page shows case evidence. Sign in as traffic police or staff to open it.");
+    AuthGate.onSignIn(() => location.reload());
+  })();
+</script>
+</body></html>

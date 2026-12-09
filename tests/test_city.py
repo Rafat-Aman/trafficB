@@ -132,7 +132,7 @@ class CityTests(unittest.TestCase):
             self.assertEqual(self.call(method, path, "admin", body)[0], 200, path)
 
     def test_page_redirects(self):
-        self.assertEqual(asgi_call(self.app, "GET", "/city")[0], 302)
+        self.assertEqual(asgi_call(self.app, "GET", "/city")[0], 200)  # signed out: the empty page (web/authgate.js), not a redirect
         s, h, _ = asgi_call(self.app, "GET", "/city", {"x-role": "driver"})
         self.assertEqual((s, h["location"]), (302, "/portal"))
         self.assertEqual(asgi_call(self.app, "GET", "/city", {"x-role": "controller"})[0], 200)

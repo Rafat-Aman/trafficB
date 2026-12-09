@@ -580,3 +580,10 @@ html[lang="en"] .en-note { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* A page of its own (map, 3D city, Ask, Storage, Passed vehicles, Fines & payments) open inside the control room:
+   the main area becomes the page, the full height under the top bar. */
+.content.embed { height: 100vh; }
+.content.embed main { flex: 1; min-height: 0; padding: 0; display: flex; }
+.embed-frame { flex: 1; width: 100%; min-height: 0; border: 0; display: block; background: var(--bg); }
+@media (max-width: 760px) { .content.embed { height: calc(100vh - 56px); } }

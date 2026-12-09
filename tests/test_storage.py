@@ -605,7 +605,7 @@ class RouterTests(Base):
         self.assertTrue(self.store.audit_trail(object_type="ingest"))
 
     def test_page_redirects(self):
-        self.assertEqual(self.call("GET", "/storage")[0], 302)
+        self.assertEqual(self.call("GET", "/storage")[0], 200)  # signed out: the empty page (web/authgate.js), not a redirect
         self.assertEqual(self.call("GET", "/storage", "driver")[0], 302)
         self.assertEqual(self.call("GET", "/storage", "controller")[0], 200)
 

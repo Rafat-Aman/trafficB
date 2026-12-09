@@ -10,8 +10,7 @@
   async function api(path, opts = {}) {
     const init = { method: opts.method || "GET", headers: {} };
     if (opts.body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(opts.body); }
-    const res = await fetch(path, init);
-    if (res.status === 401) { location.href = "/login"; throw new Error("Sign in to continue"); }
+    const res = await AuthGate.fetch(path, init);       // signed out: refused here, or the sign-in popup first
     if (!res.ok) {
       let msg = res.statusText;
       try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) { /* not json */ }
@@ -151,8 +150,14 @@
     tab = t;
     document.querySelectorAll("#tabs button").forEach((b) => { b.classList.toggle("on", b.dataset.tab === t); b.setAttribute("aria-selected", String(b.dataset.tab === t)); });
     pane.innerHTML = '<div class="empty">Loading…</div>';
-    views[t]().catch((e) => { pane.innerHTML = `<div class="errors">Could not load this tab: ${esc(e.message)}. Reload the page to try again.</div>`; });
+    views[t]().catch((e) => {
+      if (e && e.signedOut) { AuthGate.prompt(pane, "Sign in as an administrator to see this tab."); return; }
+      pane.innerHTML = `<div class="errors">Could not load this tab: ${esc(e.message)}. Reload the page to try again.</div>`; });
   };
   document.querySelectorAll("#tabs button").forEach((b) => b.onclick = () => show(b.dataset.tab));
-  show(tab);
+  AuthGate.ready.then((me) => {
+    if (me.signed_in) { show(tab); return; }
+    pane.textContent = "";          // the tabs stay; each shows the same prompt
+    AuthGate.prompt(pane, "Sign in as an administrator to see fines, the vehicle registry, payments and the outbox.");
+  });
 })();

@@ -13,8 +13,7 @@
                         "skipped: pedal": "pedal vehicle", "not read": "plate reading is off for this camera" };
 
   async function api(path) {
-    const res = await fetch(path);
-    if (res.status === 401) { location.href = "/login"; throw new Error("Sign in to continue"); }
+    const res = await AuthGate.fetch(path);       // signed out: refused here, no request is made
     if (!res.ok) {
       let msg = res.statusText;
       try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) { /* not json */ }
@@ -156,12 +155,25 @@
     } catch (e) { out.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   }
 
+  // A search is something the person asked for: signed out, it opens the sign-in popup and then runs as typed.
+  // (Reads made on their own - the camera list, the first page - are refused without a request instead.)
+  const need = (fn) => async (...args) => {
+    if (!AuthGate.signedIn()) {
+      try { await AuthGate.require({ resuming: true }); } catch (e) { return; }
+      const p = document.querySelector("[data-signed-out]");
+      if (p) p.remove();
+      if (window.Session) window.Session.refresh();
+      try { await loadCameras(); } catch (e) { /* the search still runs */ }
+    }
+    return fn(...args);
+  };
+
   // ---- wiring
   $("#camera").onchange = async (e) => { S.camera = e.target.value; S.run = ""; S.offset = 0; closeDetail(); await loadRuns(); load(); };
   $("#run").onchange = (e) => { S.run = e.target.value; S.offset = 0; closeDetail(); load(); };
   $("#status").onchange = (e) => { S.status = e.target.value; S.offset = 0; load(); };
-  $("#search").onsubmit = (e) => { e.preventDefault(); S.q = $("#q").value.trim(); S.offset = 0; load(); };
-  $("#find").onclick = () => { S.q = $("#q").value.trim(); findAnywhere(); };
+  $("#search").onsubmit = (e) => { e.preventDefault(); S.q = $("#q").value.trim(); S.offset = 0; need(load)(); };
+  $("#find").onclick = () => { S.q = $("#q").value.trim(); need(findAnywhere)(); };
   $("#found-close").onclick = () => $("#found-card").classList.add("hidden");
   $("#prev").onclick = () => { S.offset = Math.max(0, S.offset - PAGE); load(); };
   $("#next").onclick = () => { S.offset += PAGE; load(); };
@@ -184,6 +196,12 @@
   });
 
   (async () => {
+    const me = await AuthGate.ready;
+    if (!me.signed_in) {
+      $("#note").textContent = "";
+      AuthGate.prompt(document.querySelector("main"), "Sign in as traffic police or staff to see the vehicles the cameras recorded and their number plates.", { prepend: true });
+      return;
+    }
     try { await loadCameras(); await load(); }
     catch (e) { $("#note").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
   })();

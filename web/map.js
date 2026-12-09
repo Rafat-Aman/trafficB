@@ -11,8 +11,7 @@
   async function api(path, opts = {}) {
     const init = { method: opts.method || "GET", headers: {} };
     if (opts.body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(opts.body); }
-    const res = await fetch(path, init);
-    if (res.status === 401) { location.href = "/login"; throw new Error("Sign in to continue"); }
+    const res = await AuthGate.fetch(path, init);       // signed out: refused here, or the sign-in popup first
     if (!res.ok) {
       let msg = res.statusText;
       try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) { /* not json */ }
@@ -521,8 +520,11 @@
   }
 
   async function start() {
-    try { S.me = await api("/api/me"); } catch (e) { return; }
-    if (!S.me.signed_in) { location.href = "/login"; return; }
+    S.me = await AuthGate.ready;
+    if (!S.me.signed_in) {          // the page as it is, with a sign-in prompt where the map of cameras would be
+      AuthGate.prompt($("#map"), "Sign in as traffic police or staff to see the cameras on the map and the speeds measured between them.");
+      return;
+    }
     if (S.me.role === "driver") { location.href = "/portal"; return; }
     $("#who").textContent = isAdmin() ? "" : "View only";      // name, role and Sign out: session.js
     S.cfg = await api("/api/map/config");

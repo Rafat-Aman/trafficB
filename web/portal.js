@@ -15,9 +15,9 @@
   // builds a path to a file, and there is no path in the page to build one from.
   const api = async (u, o) => {
     let r;
-    try { r = await fetch(u, { headers: { "Content-Type": "application/json" }, ...o }); }
-    catch (e) { throw new Error(T("err.offline")); }
-    if (r.status === 401) { location.href = "/login"; throw new Error(T("err.signedout")); }
+    // Through the sign-in gate (authgate.js): signed out, nothing is sent; an action waits for the popup.
+    try { r = await AuthGate.fetch(u, { headers: { "Content-Type": "application/json" }, ...o }); }
+    catch (e) { if (e && e.signedOut) throw e; throw new Error(T("err.offline")); }
     let d = {}; try { d = await r.json(); } catch (e) { /* empty */ }
     if (!r.ok) throw new Error((typeof d.detail === "string" && d.detail) || (r.status >= 500 ? T("err.server") : T("err.generic")));
     return d;
@@ -38,12 +38,24 @@
     const b = $("#out");
     if (b.disabled) return;
     b.disabled = true; b.textContent = T("s.signingout"); $("#out-err").textContent = "";
-    try { await api("/api/logout", { method: "POST" }); location.href = "/login"; }
+    try { await AuthGate.signOut(); }
     catch (e) { b.disabled = false; b.textContent = T("s.signout"); $("#out-err").textContent = T("p.outfail") + " " + e.message; }
   };
 
+  // Signed out: the portal as it looks, with the visitor's switch (control room / driver portal) and a Sign in button
+  // in the header, and a sign-in prompt where the citations would be. Nothing about anyone's citations is asked for.
+  const sessionBox = $(".p-head .session");
+  const sessionHTML = sessionBox.innerHTML;
+  function visitor() {
+    AuthGate.visitorBox(sessionBox, "portal");
+    AuthGate.prompt($("#body"), T("g.portalprompt"));
+  }
+
   async function load() {
     view = { kind: "list" };
+    await AuthGate.ready;
+    if (!AuthGate.signedIn()) { visitor(); return; }
+    if (!sessionBox.querySelector("#out")) sessionBox.innerHTML = sessionHTML;
     const me = await api("/api/me");
     $("#who").textContent = me.name || me.licence_no || "";
     const r = await api("/api/portal/violations");
@@ -335,7 +347,7 @@
   I18N.onChange(async () => {
     const typed = { stmt: $("#stmt") && $("#stmt").value, plate: $("#plate") && $("#plate").value };
     const b = $("#out");
-    if (!b.disabled) b.textContent = T("s.signout");
+    if (b && !b.disabled) b.textContent = T("s.signout");
     try {
       if (view.kind === "detail") await detail(view.id); else await load();
     } catch (e) { showLoadError(e); return; }

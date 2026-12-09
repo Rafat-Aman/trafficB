@@ -110,9 +110,13 @@ signed-in devices can reach the page. It works behind CGNAT, and the phone gets 
 
 - Answers: `Dataset02/labels/plates.jsonl`, one line per answer; the newest answer for a plate counts. Copies go
   into `Dataset02/labels/backups/` at every start and every 100 labels (the last 30 are kept).
-- **After each session, copy `plates.jsonl` somewhere else private** (e.g. a private Google Drive folder). The
-  team's last annotated dataset was lost; keep two copies.
-- Plate numbers identify vehicle owners. Everything under `Dataset02/` is git-ignored: never commit or publish it.
+- **Commit the answers after each session** (decided 2026-11-28; the GitHub repo is private):
+  `git add Dataset02/labels/plates.jsonl Dataset02/labels/split.json && git commit -m "Plate labels: <what you did>"`,
+  then push. Only these two files can be committed: the videos, plate pictures, backups and evaluation files under
+  `Dataset02/` stay git-ignored. The team's last annotated dataset was lost, so also keep a copy outside git.
+- Plate numbers identify vehicle owners. **The repo must stay private** while they are in its history: before it is
+  ever made public (a paper's code release, a showcase), the labels have to be removed from the whole history, not
+  just the latest commit. The plate pictures go to Kaggle only as a private dataset.
   `Dataset02/` is on the NTFS data drive, where file permissions don't apply, so anyone using the laptop can read it.
 
 ## Labelling rules (also under "How to label" on the page)
@@ -121,6 +125,29 @@ signed-in devices can reach the page. It works behind CGNAT, and the phone gets 
 - Save a number only if you are sure of **all six digits**. Otherwise tap **Can't read**. Never guess.
 - Digits clear but the district or letter isn't: pick **Can't tell** for that field and save.
 - Sign board, window, blank or cut-off plate: **Not a plate**.
-- Letter pairs: capitals are the retroflex letters (TA ট, THA ঠ, DA ড, DHA ঢ), lower case the dental ones (Ta ত,
-  Tha থ, Da দ, Dha ধ). Checked against the team model on real plates: it calls 53 of 60 CNG plates `Tha`, and Dhaka
-  CNG plates carry থ. The model's plate text upper-cases the letter, so for these pairs the page asks you to choose.
+- Letter pairs: you tap the letter itself, and the page saves the team model's name for it.
+  - Those names follow the BLPD dataset v4 was built from, not a capitals rule: `Ta` ট, `Da` ড, `DA` দ, `Tha` থ,
+    `THA` ঠ, `DHA` ঢ. The two left over are `TA` ত and `Dha` ধ.
+  - Checked on 2026-11-28 against BLPD's letter pictures, v4's reads of them, and v4's reads on our roads (trucks'
+    ট is `Ta`, CNGs' থ is `Tha`).
+  - The table of 2026-11-27 had `Ta`/`TA` and `Da`/`DA` swapped; no saved label used them.
+  - The model's plate text upper-cases the letter, so for these pairs the page asks you to choose.
+
+## Fixing labels after a review (2026-11-29)
+
+Labels are fixed without the labelling server (stop it first), so the file has one writer:
+- `tools/review_plate_mistakes.py check <v4 json>,<v5 json> ...` builds a blind check page of every readable plate
+  where a model disagrees with the label. The choices (the old label and the models' readings) are unmarked and in
+  a fixed random order. Repeats of one vehicle are one card.
+- `tools/fix_plate_labels.py apply <answers.json> --reason "..."` shows what it would change; add `--write` to
+  apply it. Each fix is a new line (mode "review", with the reason); the old answer stays in the file as history,
+  and a backup is made first.
+- Then `tools/eval_plate_ocr.py --rescore <per-plate json> --relabel` scores the saved readings again (the first
+  scores are kept as `*_before_fixes`).
+
+Fixing labels on the test road is allowed, because nothing is chosen from it and both models are scored again
+against the same labels.
+
+**Repeats.** The tracker sometimes splits one vehicle into several tracks, and each track was a separate card:
+on the validation road 713 readable tracks are only 253 vehicles. Scores now count each vehicle once
+(`surveillance/fieldtest/ocr_eval.py`, `per_vehicle`). Before labelling a new road, group its tracks by vehicle.

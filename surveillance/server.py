@@ -279,15 +279,31 @@ async def guard(request: Request, call_next):
     # in their own dependency, and /m/* is open on purpose - its credential is the signature in the URL, and a
     # driver's <img> and <video> tags could not send anything else.
     path = request.url.path
-    if not path.startswith("/api/") or path in PUBLIC_API or GPU_SIGNED.match(path):
+    if path.startswith("/static/"):
+        # Scripts and styles: the browser asks each time whether its copy is still current (a 304 when it is), so a
+        # deploy reaches everyone at once instead of whenever the browser's own guess about freshness runs out.
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+    if not path.startswith("/api/"):
         return await call_next(request)
+    if path in PUBLIC_API or GPU_SIGNED.match(path):
+        return _no_store(await call_next(request))
     user = sessions.resolve(request.cookies.get(auth_mod.SESSION_COOKIE))
     if user is None:
-        return JSONResponse({"detail": "Sign in to continue"}, status_code=401)
+        return _no_store(JSONResponse({"detail": "Sign in to continue"}, status_code=401))
     if user["role"] == DRIVER and not any(path == d or path.startswith(d + "/") for d in DRIVER_API):
-        return JSONResponse({"detail": "Your account does not have access to this"}, status_code=403)
+        return _no_store(JSONResponse({"detail": "Your account does not have access to this"}, status_code=403))
     request.state.user = user
-    return await call_next(request)
+    return _no_store(await call_next(request))
+
+
+def _no_store(response):
+    """No API answer is kept by the browser or anything between it and the server: not a list of cases, not an
+    invoice, not a 401. After signing out, nothing protected can come back out of a cache."""
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return response
 
 
 # ---------------------------------------------------------------- signing in
@@ -480,6 +496,8 @@ def logout(response: Response, tsid: str = Cookie(default=None), user=Depends(cu
     if user:
         store.audit(user, "logout", "user", user["user_id"], "", user.get("address", ""))
     sessions.end(response, tsid)
+    # Evidence pictures are cached privately for a few minutes (media_response); signing out drops them too.
+    response.headers["Clear-Site-Data"] = '"cache"'
     return {"ok": True}
 
 
@@ -1804,9 +1822,10 @@ def notice(vid: int, user=Depends(current_user)):
     """Printable violation notice for a case (browser: Print -> Save as PDF), with its citation if one was issued.
 
     Refused for an advisory code: speed is detected and shown to staff but never printed as a notice.
-    A page, not an API: anonymous visitors go to /login and drivers to their own /portal."""
+    A page, not an API: a visitor who is not signed in gets a sign-in prompt (401) and none of the case, and a
+    driver goes to their own /portal."""
     if user is None:
-        return RedirectResponse("/login", status_code=302)
+        return signed_out_page("Violation notice")
     if user["role"] == DRIVER:
         return RedirectResponse("/portal", status_code=302)
     v = store.violation(vid)
@@ -1894,22 +1913,35 @@ def shared_media(token: str, path: str):
 
 @app.get("/")
 def index(request: Request):
-    """Each actor lands where they belong: staff on the dashboard, drivers on their own portal, and
-    anyone else at the sign-in page."""
+    """Staff land on the dashboard and drivers on their own portal. A visitor who is not signed in gets the dashboard
+    too, empty: every figure on it comes from /api/, which answers 401 without a session (web/authgate.js shows
+    "Sign in to see this" instead, and the sign-in popup for anything they try to do).
+
+    The one thing the page is told up front is which kind of analysis this server runs (GPU service or this
+    machine), so a visitor sees the right form. It is a setting, not data."""
     user = sessions.resolve(request.cookies.get(auth_mod.SESSION_COOKIE))
-    if user is None:
-        return RedirectResponse("/login", status_code=302)
-    if user["role"] == DRIVER:
+    if user is not None and user["role"] == DRIVER:
         return RedirectResponse("/portal", status_code=302)
-    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-store"})
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    html = html.replace('<html lang="en">', f'<html lang="en" data-analysis="{escape(gpu_jobs.backend())}">', 1)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/login")
 def login_page(request: Request):
+    """There is no separate sign-in page any more: signing in is a popup on every page. An old bookmark or a link to
+    /login opens the visitor's page with the popup already up (?signin=1); someone signed in goes home."""
     user = sessions.resolve(request.cookies.get(auth_mod.SESSION_COOKIE))
     if user:
         return RedirectResponse("/portal" if user["role"] == DRIVER else "/", status_code=302)
-    return FileResponse(WEB / "login.html", headers={"Cache-Control": "no-store"})
+    return RedirectResponse("/?signin=1", status_code=302)
+
+
+def signed_out_page(title):
+    """The page a visitor gets in place of one whose content IS protected data (a printed notice, a GPU run's
+    report): a sign-in prompt and nothing else, answered 401. After signing in the page reloads itself."""
+    html = (WEB / "locked.html").read_text(encoding="utf-8").replace("{{title}}", escape(title))
+    return HTMLResponse(html, status_code=401, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/privacy")
@@ -1927,9 +1959,7 @@ def portal_page(request: Request):
     """A driver's own violations. Deliberately a separate page from the operator dashboard rather than a
     filtered view of it: there is then no state in which the wrong thing can be shown to the wrong person."""
     user = sessions.resolve(request.cookies.get(auth_mod.SESSION_COOKIE))
-    if user is None:
-        return RedirectResponse("/login", status_code=302)
-    if user["role"] != DRIVER:
+    if user is not None and user["role"] != DRIVER:
         return RedirectResponse("/", status_code=302)
     return FileResponse(WEB / "portal.html", headers={"Cache-Control": "no-store"})
 
@@ -2000,12 +2030,13 @@ def _clean_video_name(name):
 @app.post("/api/gpu/jobs")
 def gpu_create_job(name: str = Form(""), location: str = Form(""), start_time: str = Form(""),
                    drive_url: str = Form(""), start_s: str = Form(""), duration_s: str = Form(""),
-                   file: Optional[UploadFile] = File(None), user=Depends(require(ADMIN))):
+                   helmet: str = Form(""), file: Optional[UploadFile] = File(None), user=Depends(require(ADMIN))):
     """Send one video to the GPU service: EITHER upload the file (`file`) OR give the link of a Google Drive file shared
     as "Anyone with the link" (`drive_url`), exactly one. An uploaded video is saved to data/uploads/<job id>/; a
     Drive video never touches this machine (the worker downloads it). `start_s` and `duration_s` (both empty = the
-    whole video) pick one slice to analyse. The job waits its turn (one at a time at the GPU service); its page
-    shows where it is."""
+    whole video) pick one slice to analyse. `helmet` (checked) also runs the helmet check for this job only, as a
+    test (gpu_jobs.TEST_RULES): its cases always go to police review. The job waits its turn (one at a time at the
+    GPU service); its page shows where it is."""
     missing = gpu_jobs.missing_settings()
     if missing:
         raise HTTPException(503, "The GPU service is not set up on this server (missing: " + ", ".join(missing) + ")")
@@ -2024,6 +2055,7 @@ def gpu_create_job(name: str = Form(""), location: str = Form(""), start_time: s
             when = datetime.fromisoformat(start_time)
         except ValueError:
             raise HTTPException(400, "The start time must look like 2026-11-06T10:37:54") from None
+    extra = ("V6",) if helmet.strip().lower() in ("1", "on", "true", "yes") else ()
     job_id = gpu_jobs.new_job_id()
     if has_link:
         video_name = name.strip()[:120] or f"Drive {drive_id[:6]}"
@@ -2034,7 +2066,7 @@ def gpu_create_job(name: str = Form(""), location: str = Form(""), start_time: s
             except Exception:                                    # noqa: BLE001 - a guess that fails is no loss
                 when, how = None, ""
         job = gpu_jobs.register_job(store, DATA, job_id, None, video_name, user["user_id"], when, how, name, location,
-                                    drive_id=drive_id, trim=trim)
+                                    drive_id=drive_id, trim=trim, extra_rules=extra)
         store.audit(user, "gpu.drive", "gpu_job", job_id, f"Drive file {drive_id[:6]}...", user.get("address", ""))
         return gpu_jobs.job_view(store, job, detail=True)
     if storage.storage.ingest_paused():
@@ -2067,7 +2099,7 @@ def gpu_create_job(name: str = Form(""), location: str = Form(""), start_time: s
         if not when:
             when, how = detect_start_time(dest)
     job = gpu_jobs.register_job(store, DATA, job_id, dest, Path(file.filename).name, user["user_id"], when, how,
-                                name, location, trim=trim)
+                                name, location, trim=trim, extra_rules=extra)
     store.audit(user, "gpu.upload", "gpu_job", job_id, f"{job['video_name']} ({written} bytes)", user.get("address", ""))
     return gpu_jobs.job_view(store, job, detail=True)
 
@@ -2243,10 +2275,19 @@ def run_report_slash(job_id: str):
 
 
 @app.get("/runs/{job_id}/{area}/{path:path}")
-def run_file(job_id: str, area: str, path: str, user=Depends(require(CONTROLLER))):
+def run_file(job_id: str, area: str, path: str, user=Depends(current_user)):
     """A file of an unpacked GPU run for staff: /runs/<job>/report/ is the field-test report; its pictures and clips
     sit in sibling folders (render, plates, rules ...) that the report links to with '../', so those are served here
-    too. Only those folders, and nothing outside them. Opening any of it restarts the job's 3-day clock."""
+    too. Only those folders, and nothing outside them. Opening any of it restarts the job's 3-day clock.
+
+    Signed out, the report page itself is a sign-in prompt and every other file a plain 401; a driver gets 403.
+    Nothing is looked up before that."""
+    if user is None:
+        if path == "" or path.endswith((".html", "/")):
+            return signed_out_page("Analysis report")
+        raise HTTPException(401, "Sign in to continue")
+    if not auth_mod.can(user["role"], CONTROLLER):
+        raise HTTPException(403, "Your account does not have access to this")
     f = gpu_jobs.run_file(DATA, job_id, area, path)
     if f is None:
         raise HTTPException(404, "Not found")

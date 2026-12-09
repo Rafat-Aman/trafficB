@@ -92,6 +92,18 @@ def gpu_rules():
     return [c.strip().upper() for c in _env("GPU_RULES", "V4,V5,V12,V13").split(",") if c.strip()]
 
 
+# Rules an admin may switch on for one job only, as a test. V6 (no helmet): its classifier is not retrained yet, so
+# its cases are never issued straight away: vlm_review has no driver explanation for V6, so every V6 case goes to
+# police review, whatever the AI check says.
+TEST_RULES = ("V6",)
+
+
+def job_rules(job):
+    """The rule codes for one job: the site's (GPU_RULES) plus the test rules switched on for this job."""
+    rules = gpu_rules()
+    return rules + [c for c in (job.get("extra_rules") or []) if c in TEST_RULES and c not in rules]
+
+
 def _number(name, default, low, high):
     try:
         value = float(_env(name, str(default)))
@@ -457,13 +469,17 @@ def parse_trim(start_s, duration_s):
 # ---------------------------------------------------------------- creating, cancelling, re-running
 
 def register_job(store, data_dir, job_id, video_file_path, video_name, created_by=None, start_time=None,
-                 start_how="", name="", location="", drive_id="", trim=None):
+                 start_how="", name="", location="", drive_id="", trim=None, extra_rules=()):
     """Make the camera row and the job row for a video that is already saved at `video_file_path`, or (with
     `drive_id`, and no file) for one the worker will download from Google Drive. `trim` is the slice to analyse.
 
     The camera is an ordinary kind 'file' camera (the cameras table only allows 'file' and 'live'); what marks it as
     analysed by the GPU service is settings.analysis == "gpu" (see is_gpu_camera), so nothing on the site ever tries
-    to analyse it locally."""
+    to analyse it locally. `extra_rules` are test rules (TEST_RULES) switched on for this job only."""
+    extra_rules = tuple(dict.fromkeys(str(c).strip().upper() for c in (extra_rules or ()) if str(c).strip()))
+    unknown = [c for c in extra_rules if c not in TEST_RULES]
+    if unknown:
+        raise ValueError(f"Only {', '.join(TEST_RULES)} can be switched on for one job (not {', '.join(unknown)})")
     drive = bool(drive_id)
     if drive:
         source, rel, size = f"drive:{drive_id}", None, 0
@@ -476,7 +492,7 @@ def register_job(store, data_dir, job_id, video_file_path, video_name, created_b
         (location or "").strip()[:120], start_time.isoformat(timespec="seconds") if start_time else None, start_how,
         {"analysis": "gpu", "gpu_job_id": job_id})
     job = store.add_gpu_job(job_id, cid, rel, video_name, size, created_by, "drive" if drive else "upload",
-                            drive_id or "", trim)
+                            drive_id or "", trim, extra_rules)
     _changed(job_id, "uploaded")
     return job
 
@@ -524,7 +540,7 @@ def rerun_job(store, data_dir, job_id, created_by=None):
     new_id = new_job_id()
     if job["video_source"] == "drive":
         return register_job(store, data_dir, new_id, None, job["video_name"], created_by, start, *again,
-                            drive_id=job["drive_id"], trim=job["trim"])
+                            drive_id=job["drive_id"], trim=job["trim"], extra_rules=job.get("extra_rules") or ())
     src = video_file(data_dir, job)
     if job["deleted_at"] or src is None:
         raise FileNotFoundError("The video was removed from the site; upload it again")
@@ -536,7 +552,7 @@ def rerun_job(store, data_dir, job_id, created_by=None):
     except OSError:
         shutil.copy2(src, dest)
     return register_job(store, data_dir, new_id, dest, job["video_name"], created_by, start, *again,
-                        trim=job["trim"])
+                        trim=job["trim"], extra_rules=job.get("extra_rules") or ())
 
 
 def remove_job_files(data_dir, job_id):
@@ -583,7 +599,7 @@ def _now():
 def build_input(store, data_dir, job, bundle=None):
     """The Runpod input for a job (contract section 5). Every link is signed, expires in 11 hours, and is never logged."""
     bundle = bundle or build_bundle(data_dir)
-    rules = gpu_rules()
+    rules = job_rules(job)
     if job.get("video_source") == "drive":
         video = {"drive_id": job["drive_id"], "name": job["video_name"]}      # the worker downloads it from Drive
     else:
@@ -702,7 +718,7 @@ def import_run(store, data_dir, job, run_dir):
     events = events_doc.get("events", []) if isinstance(events_doc, dict) else []
     meta = _read_json(run_dir / "meta.json", {}) or {}
     plates = _read_json(run_dir / "plates" / "plates.json", {}) or {}
-    wanted = set(gpu_rules())
+    wanted = set(job_rules(job))
     start = None
     if cam.get("start_time"):
         try:
@@ -1031,6 +1047,7 @@ def job_view(store, job, detail=False):
     """A job as the dashboard may see it: no paths, no signatures, nothing about Runpod's own ids."""
     out = {k: job[k] for k in ("id", "camera_id", "status", "video_name", "video_bytes", "video_source", "trim",
                                "created_at", "updated_at", "last_used_at", "progress", "error", "deleted_at")}
+    out["extra_rules"] = list(job.get("extra_rules") or [])
     try:
         expires = datetime.fromisoformat(job["last_used_at"]) + timedelta(days=ttl_days())
         out["expires_at"] = None if job["deleted_at"] else expires.isoformat(timespec="seconds")

@@ -14,12 +14,13 @@
       init.headers["content-type"] = "application/json";
       init.body = JSON.stringify(opts.body);
     }
+    // Through the sign-in gate (authgate.js): signed out, a read is refused without a request and anything else
+    // waits for the sign-in popup and is then sent as it is; a session that ends on the way asks again.
     let res;
-    try { res = await fetch(path, init); }
-    catch (e) { throw new Error("Could not reach the server. Check your internet connection, then try again."); }
-    if (res.status === 401) {          // the session ended or never existed
-      location.href = "/login";
-      throw new Error("Sign in to continue");
+    try { res = await AuthGate.fetch(path, init); }
+    catch (e) {
+      if (e && e.signedOut) throw e;
+      throw new Error("Could not reach the server. Check your internet connection, then try again.");
     }
     if (!res.ok) {
       let msg = "";
@@ -258,12 +259,16 @@
   // Hiding a control is a courtesy to the user, not a security measure: the server refuses the request
   // regardless of what the page chose to draw.
   const isAdmin = () => state.me && state.me.role === "admin";
+  const EMBEDDED = new Set(["map", "city", "query", "storage", "passed", "payments"]);
   // ANALYSIS_BACKEND=runpod: videos are analysed on the GPU service (web/gpu.js), so the controls that start, stop or
   // set up a camera on this machine are not offered. The server answers 410 to them anyway.
-  const gpuMode = () => !!(state.meta && state.meta.analysis_backend === "runpod");
+  // Signed out there is no /api/meta; the page itself says which kind of analysis the server runs (server.py index).
+  const gpuMode = () => (state.meta ? state.meta.analysis_backend === "runpod" : document.documentElement.dataset.analysis === "runpod");
+  const signedIn = () => !!(state.me && state.me.signed_in);
   const listeners = new Set(); // page-level handlers for live messages
 
   function connectEvents() {
+    if (state.sse) state.sse.close();            // signed in again after a session ended: one stream, not two
     const es = new EventSource("/api/events");
     state.sse = es;
     es.onopen = () => { $("#sse-dot").classList.add("on"); $("#sse-text").textContent = "Live updates on"; };
@@ -348,6 +353,7 @@
     const main = $("#main");
     main.innerHTML = "";
     const name = parts[0] || "dashboard";
+    $(".content").classList.toggle("embed", EMBEDDED.has(name));
     document.body.dataset.page = name;
     $$("#nav a").forEach((a) => {
       const on = a.dataset.route === (name === "camera" ? "cameras" : name);
@@ -355,7 +361,8 @@
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
     try {
-      if (name === "dashboard") await pageDashboard(main);
+      if (EMBEDDED.has(name)) pageEmbedded(main, name);
+      else if (name === "dashboard") await pageDashboard(main);
       else if (name === "cameras") await pageCameras(main);
       else if (name === "camera" && parts[2] === "zones") {
         if (!isAdmin()) { go(`#/camera/${+parts[1]}`); return; }   // the zone editor edits cameras: administrators only
@@ -369,6 +376,7 @@
       else if (name === "stats") await pageStats(main);
       else main.innerHTML = `<div class="empty">This page does not exist. <a href="#/">Go to the dashboard</a></div>`;
     } catch (e) {
+      if (e && e.signedOut) { signedOutPage(main, name); return; }
       main.innerHTML = `<div class="card errors">Could not load this page: ${esc(e.message)}
         <div style="margin-top:10px"><button class="btn small" type="button" id="retry-page">Try again</button></div></div>`;
       const again = $("#retry-page");
@@ -524,7 +532,46 @@
   });
 
   // ------------------------------------------------------------------ dashboard
+  // The map, 3D city, Ask, Storage, Passed vehicles and Fines & payments are pages of their own; they open inside the
+  // control room's main area so the menu and the top bar stay. Each page hides its own "Back to dashboard" link and
+  // sign-out box there, and asks this page to show the sign-in popup (authgate.js). "#/query?q=…" passes the "?…" on.
+  function pageEmbedded(main, name) {
+    if (name === "payments" && signedIn() && !isAdmin()) {
+      main.innerHTML = `<div class="card errors">Fines &amp; payments is for administrators. Ask an administrator if you need it.</div>`;
+      $(".content").classList.remove("embed");
+      return;
+    }
+    const opts = location.hash.split("?")[1];
+    const f = document.createElement("iframe");
+    f.className = "embed-frame";
+    f.title = $(`#nav a[data-route="${name}"]`)?.textContent.trim() || name;
+    f.src = "/" + name + (opts ? "?" + opts : "");
+    main.append(f);
+  }
+
+  // Signed out, every page of the dashboard is its heading and a sign-in prompt: no request is made for its data.
+  const PAGE_TITLE = { dashboard: "Control room", cameras: "Cameras", camera: "Camera", review: "Review", disputes: "Disputes",
+                       vehicles: "Vehicle journeys", admin: "Accounts", stats: "Statistics" };
+  function signedOutPage(main, name) {
+    main.innerHTML = `<div class="page-head"><div><h1>${esc(PAGE_TITLE[name] || "Traffic Surveillance")}</h1></div></div><div id="locked"></div>`;
+    AuthGate.prompt($("#locked"), "Sign in as traffic police or staff to see this page. Cases, number plates and evidence are shown only to signed-in staff.");
+  }
+
+  // The control room for a visitor: the same page head and the same "Analyse a video" form, with a sign-in prompt
+  // where the figures and alerts would be. Sending the form opens the sign-in popup and then sends it as it was.
+  function pageDashboardVisitor(main) {
+    main.innerHTML = `
+      <div class="page-head"><div><h1>Control room</h1><p>Live cameras, recorded videos and violations as they are detected</p></div>
+        <span class="spacer"></span><a class="btn" href="#/review">${ICON.check}Review queue</a>${gpuMode() ? "" : `<button class="btn primary" type="button" id="v-add">${ICON.plus}Add camera</button>`}</div>
+      ${gpuMode() ? '<div id="gpu-root" style="margin-bottom:18px"></div>' : ""}
+      <div id="dash-locked"></div>`;
+    AuthGate.prompt($("#dash-locked"), "Sign in to see the cameras, the cases they found, and the statistics.");
+    if (gpuMode()) return window.Gpu.render($("#gpu-root"), App);
+    $("#v-add").onclick = () => AuthGate.require({ resuming: true }).then(() => go("#/cameras?add=1")).catch(() => { /* cancelled */ });
+  }
+
   async function pageDashboard(main) {
+    if (!signedIn()) return pageDashboardVisitor(main);
     const [cams, recent, today, all] = await Promise.all([
       api("/api/cameras"), api("/api/violations?limit=40"), api("/api/stats?days=1&basis=detected"), api("/api/stats?days=36500&include_rejected=true")]);
     const byStatus = Object.fromEntries(all.by_status.map((r) => [r.status, r.n]));
@@ -823,9 +870,19 @@
     if (im) { e.preventDefault(); lightbox(im.dataset.zoom, im.dataset.caption || "Evidence"); }
   });
 
-  // Form-data POST with upload progress, for anything that is not the single-camera form.
+  // An upload's request, rejected with the HTTP status on the error so the sign-in gate can tell a 401.
+  function xhrError(xhr) {
+    let msg = xhr.statusText;
+    try { msg = JSON.parse(xhr.responseText).detail || msg; } catch (e) { /* not json */ }
+    const err = new Error(typeof msg === "string" ? msg : JSON.stringify(msg));
+    err.status = xhr.status;
+    return err;
+  }
+
+  // Form-data POST with upload progress, for anything that is not the single-camera form. Nothing is sent before
+  // the person is signed in: the gate opens the sign-in popup first and then sends the same form.
   function postForm(url, fd, onPct) {
-    return new Promise((resolve, reject) => {
+    return AuthGate.guard(() => new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("POST", url);
       xhr.upload.onprogress = (e) => {
@@ -833,15 +890,15 @@
       };
       xhr.onload = () => {
         if (xhr.status < 300) resolve(xhr.responseText ? JSON.parse(xhr.responseText) : {});
-        else { try { reject(new Error(JSON.parse(xhr.responseText).detail)); } catch (e) { reject(new Error(xhr.statusText)); } }
+        else reject(xhrError(xhr));
       };
       xhr.onerror = () => reject(new Error("Upload failed"));
       xhr.send(fd);
-    });
+    }));
   }
 
   function upload(file, name, location, start, prog, zoneMode = "manual") {
-    return new Promise((resolve, reject) => {
+    return AuthGate.guard(() => new Promise((resolve, reject) => {
       const fd = new FormData();
       fd.append("name", name); fd.append("location", location); fd.append("start_time", start || ""); fd.append("zone_mode", zoneMode); fd.append("file", file);
       const xhr = new XMLHttpRequest();
@@ -850,11 +907,11 @@
       xhr.upload.onprogress = (e) => { if (e.lengthComputable) prog.firstElementChild.style.width = (100 * e.loaded / e.total).toFixed(1) + "%"; };
       xhr.onload = () => {
         if (xhr.status < 300) resolve(JSON.parse(xhr.responseText));
-        else { try { reject(new Error(JSON.parse(xhr.responseText).detail)); } catch (e) { reject(new Error(xhr.statusText)); } }
+        else reject(xhrError(xhr));
       };
       xhr.onerror = () => reject(new Error("Upload failed"));
       xhr.send(fd);
-    });
+    }));
   }
 
   // ------------------------------------------------------------------ automatic zone report
@@ -2169,7 +2226,7 @@
   }
 
   // ------------------------------------------------------------------ boot
-  const App = { api, esc, toast, fail, modal, confirmBox, go, onLeave, setLeaveGuard, pollStatus, ICON, state, media, editCameraModal, autoReport, postForm };
+  const App = { api, esc, toast, fail, modal, confirmBox, go, route, signedIn, onLeave, setLeaveGuard, pollStatus, ICON, state, media, editCameraModal, autoReport, postForm };
   window.App = App;
 
   $("#theme-btn").onclick = () => {
@@ -2177,6 +2234,8 @@
     const next = cur === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
     try { localStorage.setItem("theme", next); } catch (e) { /* storage blocked */ }
+    const f = $("#main iframe.embed-frame");              // the page open inside the control room follows
+    try { if (f && f.contentDocument) f.contentDocument.documentElement.dataset.theme = next; } catch (e) { /* not loaded */ }
   };
   try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }
 
@@ -2186,6 +2245,8 @@
   tickClock();
   setInterval(tickClock, 1000);
   const tickOnline = async () => {
+    if (!state.me) return;                        // not known yet
+    if (!signedIn()) { $("#online").innerHTML = '<span class="dot"></span>Visitor view: sign in to see the cameras'; return; }
     try {
       if (gpuMode()) {
         const r = await api("/api/gpu/jobs?limit=50");
@@ -2248,10 +2309,18 @@
   window.addEventListener("hashchange", () => closeMenu(false));
 
   window.addEventListener("hashchange", route);
-  window.addEventListener("DOMContentLoaded", async () => {
-    try { state.me = await api("/api/me"); } catch (e) { return; }          // 401 already redirected
-    if (!state.me.signed_in) { location.href = "/login"; return; }
-    if (state.me.role === "driver") { location.href = "/portal"; return; }
+  // Signed out: the visitor's switch (control room / driver portal) and a Sign in button where the name would be.
+  // Nothing is fetched: no live stream, no counts, no settings.
+  const whoHTML = $("#who-box").innerHTML;
+  function bootVisitor() {
+    $("#who-box").hidden = false;
+    AuthGate.visitorBox($("#who-box"), "dashboard");
+    $("#sse-text").textContent = "Sign in for live updates";
+    tickOnline();
+  }
+  // Signed in (on arrival, or through the popup): who it is, the settings, the live stream and the counts.
+  async function bootSignedIn() {
+    $("#who-box").innerHTML = whoHTML;
     $("#who-box").hidden = false;
     $("#who-name").textContent = state.me.name || state.me.username || "";
     $("#who-role").textContent = state.me.role === "admin" ? "Administrator" : "Traffic police";
@@ -2260,14 +2329,29 @@
     $("#signout").onclick = async () => {
       const b = $("#signout");
       b.disabled = true; b.textContent = "Signing out…"; $("#signout-err").textContent = "";
-      try { await api("/api/logout", { method: "POST" }); location.href = "/login"; }
-      catch (e) { b.disabled = false; b.textContent = "Sign out"; $("#signout-err").textContent = "Could not sign out: " + e.message; }
+      try { await AuthGate.signOut(); }
+      catch (e) { b.disabled = false; b.textContent = "Sign out"; $("#signout-err").textContent = e.message; }
     };
-    try { state.meta = await api("/api/meta"); } catch (e) { $("#main").innerHTML = `<div class="card errors">The server is not answering: ${esc(e.message)}<br>Reload the page in a minute.</div>`; return; }
+    try { state.meta = await api("/api/meta"); } catch (e) { $("#main").innerHTML = `<div class="card errors">The server is not answering: ${esc(e.message)}<br>Reload the page in a minute.</div>`; return false; }
     if (state.meta.lan_url) $("#lan-url").innerHTML = `Phone / LAN: <a href="${esc(state.meta.lan_url)}">${esc(state.meta.lan_url.replace("http://", ""))}</a>`;
     connectEvents();
     refreshPending();
     refreshDisputes();
-    route();
+    tickOnline();
+    return true;
+  }
+
+  window.addEventListener("DOMContentLoaded", async () => {
+    state.me = await AuthGate.ready;
+    if (state.me.signed_in && state.me.role === "driver") { location.href = "/portal"; return; }
+    // After signing in through the popup. When an action is waiting to be sent (resuming), the page is left as it
+    // is, so the form the person filled in is still there to show the result; otherwise it is drawn with the data.
+    AuthGate.onSignIn(async (me, ctx) => {
+      state.me = me;
+      const ok = await bootSignedIn();
+      if (ok && !ctx.resuming) route();
+    });
+    if (!signedIn()) { bootVisitor(); route(); return; }
+    if (await bootSignedIn()) route();
   });
 })();

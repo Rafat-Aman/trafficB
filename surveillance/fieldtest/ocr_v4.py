@@ -40,21 +40,26 @@ def kind(name):
     return "letter" if name in LETTERS else "district"
 
 
+def reading_order(digits):
+    """Digit detections [(name, conf, x1, y1, x2, y2)] in reading order: left to right, upper row first when the
+    digits sit on two rows (rare)."""
+    if not digits:
+        return []
+    yc = np.array([(d[3] + d[5]) / 2 for d in digits])
+    h = float(np.median([d[5] - d[3] for d in digits]))
+    if yc.max() - yc.min() > ROW_GAP * h:
+        cut = (yc.max() + yc.min()) / 2
+        return sorted(digits, key=lambda d: ((d[3] + d[5]) / 2 > cut, d[2]))
+    return sorted(digits, key=lambda d: d[2])
+
+
 def parse(dets):
     """dets: [(name, conf, x1, y1, x2, y2)] on one plate image. Returns a dict with the assembled text and what it
     rests on: digits (reading order), district, metro, letter, confidence (weakest digit), ok (six digits), why."""
     by = {"digit": [], "letter": [], "metro": [], "district": []}
     for d in dets:
         by[kind(d[0])].append(d)
-    digits = by["digit"]
-    if digits:
-        yc = np.array([(d[3] + d[5]) / 2 for d in digits])
-        h = float(np.median([d[5] - d[3] for d in digits]))
-        if yc.max() - yc.min() > ROW_GAP * h:      # digits on two rows (rare): upper row first
-            cut = (yc.max() + yc.min()) / 2
-            digits = sorted(digits, key=lambda d: ((d[3] + d[5]) / 2 > cut, d[2]))
-        else:
-            digits = sorted(digits, key=lambda d: d[2])
+    digits = reading_order(by["digit"])
     best = lambda ds: max(ds, key=lambda d: d[1]) if ds else None
     district, letter, metro = best(by["district"]), best(by["letter"]), best(by["metro"])
     num = "".join(d[0] for d in digits)
@@ -85,8 +90,9 @@ class PlateOCRv4:
             self.model = YOLO(str(self.weights), task="detect")
         return self.model
 
-    def detect(self, image_bgr):
-        """[(name, conf, x1, y1, x2, y2)] in the pixels of the image given."""
+    def detect(self, image_bgr, conf=CONF):
+        """[(name, conf, x1, y1, x2, y2)] in the pixels of the image given. A lower `conf` floor is for building
+        training labels (finding every symbol's box), never for reading plates."""
         img = np.ascontiguousarray(image_bgr)
         if img.ndim == 2:
             img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
@@ -97,7 +103,7 @@ class PlateOCRv4:
         with self.lock:
             model = self._load()
             kw = {"device": self.device} if self.device is not None else {}
-            r = model.predict(img, imgsz=IMGSZ, conf=CONF, iou=IOU, agnostic_nms=True, verbose=False, **kw)[0]
+            r = model.predict(img, imgsz=IMGSZ, conf=conf, iou=IOU, agnostic_nms=True, verbose=False, **kw)[0]
         names = model.names
         return [(names[int(k)], float(c), *(float(v) / s for v in b)) for k, c, b in
                 zip(r.boxes.cls.tolist(), r.boxes.conf.tolist(), r.boxes.xyxy.tolist())]

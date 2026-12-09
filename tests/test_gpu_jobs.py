@@ -312,12 +312,14 @@ class GpuScratch(tc.StoreScratch):
             self.addCleanup(p.stop)
         self.service = gpu_jobs.GpuService(lambda: self.store, lambda: self.root, inline=True)
 
-    def job(self, name="20261106_103754.mp4", data=b"video-bytes", start=datetime(2026, 11, 6, 10, 37, 54)):
+    def job(self, name="20261106_103754.mp4", data=b"video-bytes", start=datetime(2026, 11, 6, 10, 37, 54),
+            extra_rules=()):
         job_id = gpu_jobs.new_job_id()
         folder = gpu_jobs.upload_dir(self.root, job_id)
         folder.mkdir(parents=True)
         (folder / name).write_bytes(data)
-        return gpu_jobs.register_job(self.store, self.root, job_id, folder / name, name, None, start, "file name")
+        return gpu_jobs.register_job(self.store, self.root, job_id, folder / name, name, None, start, "file name",
+                                     extra_rules=extra_rules)
 
     def put_results(self, job, data=None):
         path = gpu_jobs.results_path(self.root, job["id"])
@@ -353,6 +355,17 @@ class ImportTests(GpuScratch):
         with mock.patch.dict(os.environ, {"GPU_RULES": "v6, V13"}):
             gpu_jobs.import_results(self.store, self.root, job)
         self.assertEqual([c["code"] for c in self.cases(job)], ["V6", "V13"])
+
+    def test_a_helmet_test_job_also_imports_its_v6_cases(self):
+        job = self.job(extra_rules=("V6",))
+        self.put_results(job)
+        self.store.update_gpu_job(job["id"], status="importing")
+        summary = gpu_jobs.import_results(self.store, self.root, self.fresh(job))
+        self.assertEqual([c["code"] for c in self.cases(job)], ["V4", "V12", "V6", "V13"])
+        self.assertEqual(summary["skipped"], {})
+        other = self.importing()                                       # the next job is back to the site's rules
+        gpu_jobs.import_results(self.store, self.root, other)
+        self.assertNotIn("V6", [c["code"] for c in self.cases(other)])
 
     def test_the_case_carries_what_the_event_and_the_plate_say(self):
         job = self.importing()
@@ -826,6 +839,32 @@ class DriveJobTests(GpuScratch):
         return gpu_jobs.register_job(self.store, self.root, job_id, None, name, 3, None, "", "", "Gulshan",
                                      drive_id=GOOD_ID, trim=trim)
 
+    def test_a_helmet_test_job_runs_the_helmet_stage_and_wants_v6(self):
+        job = gpu_jobs.register_job(self.store, self.root, gpu_jobs.new_job_id(), None, "x", 3, None, "", "", "",
+                                    drive_id=GOOD_ID, extra_rules=("v6", "V6"))
+        self.assertEqual(job["extra_rules"], ["V6"])
+        opts = gpu_jobs.build_input(self.store, self.root, job)["opts"]
+        self.assertTrue(opts["helmet"])
+        self.assertEqual(opts["rules"], gpu_jobs.gpu_rules() + ["V6"])
+        plain = gpu_jobs.build_input(self.store, self.root, self.drive_job())["opts"]
+        self.assertEqual((plain["helmet"], plain["rules"]), (False, gpu_jobs.gpu_rules()))
+        self.assertEqual(gpu_jobs.job_view(self.store, job)["extra_rules"], ["V6"])
+        self.assertEqual(gpu_jobs.job_view(self.store, self.drive_job())["extra_rules"], [])
+
+    def test_only_test_rules_can_be_switched_on_for_one_job(self):
+        cameras = len(self.store.cameras()) if hasattr(self.store, "cameras") else None
+        with self.assertRaises(ValueError):
+            gpu_jobs.register_job(self.store, self.root, gpu_jobs.new_job_id(), None, "x", 3, None, "", "", "",
+                                  drive_id=GOOD_ID, extra_rules=("V9",))
+        if cameras is not None:
+            self.assertEqual(len(self.store.cameras()), cameras)        # refused before anything was made
+
+    def test_running_a_helmet_test_again_keeps_the_helmet_test(self):
+        job = gpu_jobs.register_job(self.store, self.root, gpu_jobs.new_job_id(), None, "x", 3, None, "", "", "",
+                                    drive_id=GOOD_ID, extra_rules=("V6",))
+        self.store.update_gpu_job(job["id"], status="done")
+        self.assertEqual(gpu_jobs.rerun_job(self.store, self.root, job["id"])["extra_rules"], ["V6"])
+
     def test_a_drive_job_has_no_video_on_the_site(self):
         job = self.drive_job({"start_s": 18, "duration_s": 30})
         self.assertEqual((job["video_source"], job["drive_id"], job["video_path"], job["video_bytes"]),
@@ -1097,6 +1136,13 @@ class RouteTests(tc.ServerScratch):
         ctype, body = multipart(fields, {})
         status, _, out = tc.asgi_call(self.srv.app, "POST", "/api/gpu/jobs", {**who, "content-type": ctype}, body)
         return status, json.loads(out)
+
+    def test_the_helmet_box_switches_the_helmet_test_on_for_that_job_only(self):
+        link = f"https://drive.google.com/file/d/{GOOD_ID}/view?usp=sharing"
+        status, out = self.post_form(self.boss, drive_url=link, helmet="1")
+        self.assertEqual((status, out["extra_rules"]), (200, ["V6"]))
+        status, out = self.post_form(self.boss, drive_url=link)
+        self.assertEqual((status, out["extra_rules"]), (200, []))
 
     def test_a_drive_link_makes_a_job_with_no_video_on_the_site(self):
         before = set((self.root / "uploads").iterdir())

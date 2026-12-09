@@ -25,8 +25,7 @@
   async function api(path, opts = {}) {
     const init = { method: opts.method || "GET", headers: {} };
     if (opts.body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(opts.body); }
-    const res = await fetch(path, init);
-    if (res.status === 401) { location.href = "/login"; throw new Error("Sign in to continue"); }
+    const res = await AuthGate.fetch(path, init);       // signed out: refused here, or the sign-in popup first
     if (!res.ok) {
       let msg = res.statusText;
       try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) { /* not json */ }
@@ -132,6 +131,12 @@
       S.plan = { ...S.plan, status: "applied", dry_run: false, result: r }; drawPlan(); toast(`Freed ${bytes(r.freed_bytes)}`); load();
     } catch (e) { toast("Nothing was deleted: " + e.message); drawPlan(); }
   };
-  load().catch((e) => toast("Could not load the storage figures: " + e.message + ". Reload the page to try again."));
-  setInterval(() => loadIngest().catch(() => {}), 10000);
+  AuthGate.ready.then((me) => {
+    if (!me.signed_in) {
+      AuthGate.prompt(document.querySelector("main"), "Sign in as traffic police or staff to see the disk, the stored evidence and the video queue.", { prepend: true });
+      return;
+    }
+    load().catch((e) => toast("Could not load the storage figures: " + e.message + ". Reload the page to try again."));
+    setInterval(() => loadIngest().catch(() => {}), 10000);
+  });
 })();

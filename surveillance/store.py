@@ -208,6 +208,7 @@ CREATE TABLE IF NOT EXISTS gpu_jobs (
     video_source TEXT NOT NULL DEFAULT 'upload',   -- upload (saved on the site) or drive (the worker downloads it)
     drive_id TEXT DEFAULT '',           -- the Google Drive file id, for video_source 'drive'
     trim TEXT DEFAULT '',               -- JSON {"start_s", "duration_s"}: the slice to analyse; empty = whole video
+    extra_rules TEXT DEFAULT '',        -- comma-separated rule codes switched on for this job only (V6: helmet test)
     created_by INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
@@ -287,7 +288,7 @@ class Store:
             self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_email ON users(email) WHERE email <> ''")
             have_g = {r[1] for r in self.db.execute("PRAGMA table_info(gpu_jobs)")}
             for col, decl in (("video_source", "TEXT NOT NULL DEFAULT 'upload'"), ("drive_id", "TEXT DEFAULT ''"),
-                              ("trim", "TEXT DEFAULT ''")):
+                              ("trim", "TEXT DEFAULT ''"), ("extra_rules", "TEXT DEFAULT ''")):
                 if have_g and col not in have_g:
                     self.db.execute(f"ALTER TABLE gpu_jobs ADD COLUMN {col} {decl}")
             have_t = {r[1] for r in self.db.execute("PRAGMA table_info(tracklets)")}
@@ -765,15 +766,17 @@ class Store:
             r["trim"] = json.loads(r["trim"]) if r.get("trim") else None
         except ValueError:
             r["trim"] = None
+        r["extra_rules"] = [c for c in (r.get("extra_rules") or "").split(",") if c]
         return r
 
     def add_gpu_job(self, job_id, camera_id, video_path, video_name, video_bytes, created_by=None,
-                    video_source="upload", drive_id="", trim=None):
+                    video_source="upload", drive_id="", trim=None, extra_rules=()):
         at = now()
         self.x("INSERT INTO gpu_jobs (id, camera_id, status, video_path, video_name, video_bytes, created_by,"
-               " created_at, updated_at, last_used_at, video_source, drive_id, trim) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               " created_at, updated_at, last_used_at, video_source, drive_id, trim, extra_rules)"
+               " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                (job_id, camera_id, "uploaded", video_path, video_name, video_bytes, created_by, at, at, at,
-                video_source, drive_id or "", json.dumps(trim) if trim else ""))
+                video_source, drive_id or "", json.dumps(trim) if trim else "", ",".join(extra_rules or ())))
         return self.gpu_job(job_id)
 
     def gpu_job(self, job_id):

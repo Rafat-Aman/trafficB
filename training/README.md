@@ -6,6 +6,8 @@ Run with the project environment: `../.venv/bin/python <script> ...` (arguments 
 | Step | Script |
 |---|---|
 | **Plates** | |
+| Plate OCR v5: hand labels + public plates, fine-tuned from v4 on Kaggle (see `../docs/OCR_V5.md`) | `../tools/build_ocr_dataset.py`, `ocr_v5/kaggle_ocr_v5.ipynb` |
+| Score a plate OCR on the hand-labelled roads | `../tools/eval_plate_ocr.py --model <pt> --split val|test` |
 | Plate-crop dataset from NightLPBD (sharp + camera-like degraded copies) | `build_ocr_ds.py <NightLPBD v1.0> <out>` |
 | Train the Bangla character detector | `train_chars.py <out>/plate_chars.yaml <runs>` |
 | Single-frame accuracy by plate width (also EasyOCR baseline) | `eval_ocr.py <out> yolo|easyocr [model]` |

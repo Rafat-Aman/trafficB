@@ -3,8 +3,10 @@
    with the person's name, their role and a Sign out button. It also applies the light / dark choice made on the
    dashboard, so every page looks the same. Text from the server only ever goes in through textContent.
 
-   Signing out is POST /api/logout and then the sign-in page. If the request does not get through, the page says so
-   and stays: going to /login with the session still alive would just bounce the person back here, signed in. */
+   Signing out is POST /api/logout and then a fresh load of the same page, signed out (web/authgate.js). If the
+   request does not get through, the page says so and stays, still signed in.
+
+   Signed out, the box holds a Sign in button instead; after signing in, Session.refresh() fills in the name. */
 (() => {
   "use strict";
   try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ }
@@ -19,9 +21,7 @@
     btn.textContent = T("s.signingout", "Signing out…");
     if (errBox) errBox.textContent = "";
     try {
-      const r = await fetch("/api/logout", { method: "POST" });
-      if (!r.ok && r.status !== 401) throw new Error(String(r.status));
-      location.href = "/login";
+      await window.AuthGate.signOut();
     } catch (e) {
       btn.disabled = false;
       btn.textContent = T("s.signout", "Sign out");
@@ -55,12 +55,22 @@
     return { who, name, role };
   }
 
+  function signedOut(box) {
+    box.classList.add("session");
+    box.textContent = "";
+    const b = el("button", "btn small primary", T("g.signin", "Sign in"));
+    b.type = "button";
+    b.addEventListener("click", () => window.AuthGate.require().catch(() => { /* cancelled: stay signed out */ }));
+    box.append(b);
+  }
+
   async function start() {
-    const parts = Array.from(document.querySelectorAll("[data-session]")).map(build);
-    if (!parts.length) return;
-    let me = null;
-    try { const r = await fetch("/api/me"); if (r.ok) me = await r.json(); } catch (e) { /* offline: the button still works when it is back */ }
-    if (!me || !me.signed_in) return;          // the page's own script sends anyone signed out to /login
+    const boxes = Array.from(document.querySelectorAll("[data-session]"));
+    if (!boxes.length) return;
+    await window.AuthGate.ready;
+    const me = window.AuthGate.me();           // the current answer: refresh() runs again after a sign-in
+    if (!me || !me.signed_in) { boxes.forEach(signedOut); return; }
+    const parts = boxes.map(build);
     const name = me.name || me.username || me.licence_no || "";
     parts.forEach((p) => {
       p.name.textContent = name;
@@ -70,7 +80,7 @@
     });
   }
 
-  window.Session = { signOut };
+  window.Session = { signOut, refresh: start };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 })();

@@ -63,6 +63,10 @@ RULES = {
             "whether an indicator is flashing, answer unsure."),
     "V13": ("Prohibited turn: the vehicle makes a turn (left, right or U-turn) that a sign or road marking at "
             "that place forbids. Only a visible sign or marking counts."),
+    # Only reached by a helmet test job (gpu_jobs.TEST_RULES). V6 has no EXPLAIN entry on purpose, so a V6 case is
+    # never issued automatically: it always goes to police review, with this check's verdict as advice.
+    "V6": ("No helmet: someone riding this motorbike, the rider or a pillion passenger, has no helmet on. A cap, "
+           "scarf or hood is not a helmet. If you cannot see the riders' heads clearly, answer unsure."),
 }
 
 

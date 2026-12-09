@@ -25,7 +25,8 @@ Decisions the owner made (2026-11-16):
 - GPU: RunPod, reached through the owner's Chrome login (no API key). Agreed spend stop: $10.
 
 ## 2. Footage
-`Dataset02/` (git-ignored), same files in the owner's public Drive folder "dataset02".
+`Dataset02/` (git-ignored, except the plate labels `Dataset02/labels/plates.jsonl` and `split.json`, which are
+committed to the private repo: see docs/LABELLING.md), same files in the owner's public Drive folder "dataset02".
 - Video 1 `20261116_141252.mp4`: portrait 4320x7680, 30 fps, 1222 s, 36,644 frames. Steady camera, open road,
   vehicles drive toward the camera (front plates). Solid lines near, dashed far, one diagonal merge line.
 - Video 2 `20261116_143408.mp4`: landscape 7680x4320, 30 fps, 513 s, 15,385 frames. Dense queue seen from behind

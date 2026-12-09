@@ -1,4 +1,4 @@
-/* English / Bangla for the pages the public sees: sign-in (login.html), the driver portal (portal.html, portal.js),
+/* English / Bangla for the pages the public sees: the sign-in popup (authgate.js), the driver portal (portal.html, portal.js),
    the printable notice (notice.html) and the privacy notice (privacy.html). The staff dashboard stays in English.
 
    How it works
@@ -40,6 +40,29 @@
     "kmh": { en: "km/h", bn: "কিমি/ঘণ্টা" },
 
     // ---- sign-in page
+    // The sign-in popup and the signed-out states (web/authgate.js)
+    "g.title": { en: "Sign in to continue", bn: "চালিয়ে যেতে সাইন ইন করুন" },
+    "g.why": { en: "You need to be signed in to do this. Nothing has been sent yet.",
+               bn: "এটি করতে সাইন ইন করতে হবে। এখনো কিছুই পাঠানো হয়নি।" },
+    "g.expired": { en: "Your session has ended. Sign in again to carry on; what you were doing is kept.",
+                   bn: "আপনার সেশন শেষ হয়ে গেছে। চালিয়ে যেতে আবার সাইন ইন করুন; আপনার কাজ যেমন ছিল তেমনই থাকবে।" },
+    "g.cancel": { en: "Cancel", bn: "বাতিল" },
+    "g.close": { en: "Close", bn: "বন্ধ করুন" },
+    "g.prompt": { en: "Sign in to see this.", bn: "এটি দেখতে সাইন ইন করুন।" },
+    "g.signin": { en: "Sign in", bn: "সাইন ইন" },
+    "g.cancelled": { en: "Sign-in was cancelled, so nothing was done.", bn: "সাইন ইন বাতিল করা হয়েছে, তাই কিছুই করা হয়নি।" },
+    "g.needsignin": { en: "Sign in to see this.", bn: "এটি দেখতে সাইন ইন করুন।" },
+    "g.wrongdriver": { en: "You are signed in with a driver account. This page is for traffic police and staff; your own citations are on the driver portal.",
+                       bn: "আপনি চালকের অ্যাকাউন্ট দিয়ে সাইন ইন করেছেন। এই পাতাটি ট্রাফিক পুলিশ ও কর্মীদের জন্য; আপনার মামলাগুলো চালক পোর্টালে আছে।" },
+    "g.wrongstaff": { en: "You are signed in with a staff account. The driver portal is for drivers; your work is in the control room.",
+                      bn: "আপনি কর্মীর অ্যাকাউন্ট দিয়ে সাইন ইন করেছেন। চালক পোর্টাল চালকদের জন্য; আপনার কাজ কন্ট্রোল রুমে।" },
+    "g.openportal": { en: "Open my citations", bn: "আমার মামলা খুলুন" },
+    "g.opendash": { en: "Open the control room", bn: "কন্ট্রোল রুম খুলুন" },
+    "g.visitor": { en: "Visitor view", bn: "দর্শনার্থী" },
+    "g.dash": { en: "Control room", bn: "কন্ট্রোল রুম" },
+    "g.portal": { en: "Driver portal", bn: "চালক পোর্টাল" },
+    "g.portalprompt": { en: "Sign in to see the citations issued to you or your vehicles.",
+                        bn: "আপনার বা আপনার যানবাহনের নামে দেওয়া মামলা দেখতে সাইন ইন করুন।" },
     "l.title": { en: "Sign in · Dhaka Traffic Surveillance", bn: "সাইন ইন · ঢাকা ট্রাফিক নজরদারি" },
     "l.h1": { en: "Dhaka Traffic Surveillance", bn: "ঢাকা ট্রাফিক নজরদারি" },
     "l.sub": { en: "Sign in to continue.", bn: "চালিয়ে যেতে সাইন ইন করুন।" },

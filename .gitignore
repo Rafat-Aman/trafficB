@@ -76,11 +76,15 @@ data/outbox/
 #azure
 ADMIN_PASSWORD
 
-# Field-test data: 8K videos, results, plate crops, and the plate labels (Dataset02/labels/ holds real plate
-# numbers, which identify vehicle owners: personal data, never commit; back it up privately instead)
-Dataset02/
-*.labels.jsonl
-plate_labels/
+# Field-test data: 8K videos, results and plate crops stay out of git. Only the plate labels are committed (the
+# team decided 2026-11-28; the repo is private): the answers file and the road split. Plate numbers identify vehicle
+# owners, so the repo must stay private while they are in its history. Backups, per-plate evaluation files and
+# built training sets (Dataset02/ocr_*/) stay local.
+Dataset02/*
+!Dataset02/labels/
+Dataset02/labels/*
+!Dataset02/labels/plates.jsonl
+!Dataset02/labels/split.json
 
 # TLS keys and certificates, wherever they end up (the plate labeller keeps its own in ~/.config/dhaka-traffic/label/)
 *.pem
@@ -92,3 +96,5 @@ plate_labels/
 # Local-only Claude Code settings, and model weights handed over as zips (the .pt itself lives in models/)
 .claude/settings.local.json
 /*.zip
+# The Kaggle run's output zip (holds a v5 checkpoint; unpacked into Dataset02/ocr_v5_out/, which is ignored too)
+training/ocr_v5/*.zip

@@ -79,8 +79,8 @@ def make_router(store, storage: sm.StorageManager, queue: Optional[ingest_mod.In
 
     @router.get("/storage")
     def storage_page(user=Depends(current_user)):
-        if user is None:
-            return RedirectResponse("/login", status_code=302)
+        if user is None:            # signed out: the page itself, empty; its data needs a session (web/authgate.js)
+            return FileResponse(page, headers={"Cache-Control": "no-store"})
         if user["role"] not in (controller, admin):
             return RedirectResponse("/portal", status_code=302)
         return FileResponse(page, headers={"Cache-Control": "no-store"})

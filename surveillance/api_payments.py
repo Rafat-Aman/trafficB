@@ -167,8 +167,8 @@ def build(store, data_dir, current_user, require, controller="controller", admin
 
     @router.get("/payments")
     def payments_page(user=Depends(current_user)):
-        if user is None:
-            return RedirectResponse("/login", status_code=302)
+        if user is None:            # signed out: the page itself, empty; its data needs a session (web/authgate.js)
+            return FileResponse(page, headers={"Cache-Control": "no-store"})
         if user["role"] != admin:
             return RedirectResponse("/portal" if user["role"] == driver else "/", status_code=302)
         return FileResponse(page, headers={"Cache-Control": "no-store"})

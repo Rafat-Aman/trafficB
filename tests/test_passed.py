@@ -374,7 +374,7 @@ class RolesTests(HttpBase):
             self.assertIn(self.call(p, "admin")[0], (200, 404), p)
 
     def test_page_redirects_drivers_away(self):
-        for role, want in ((None, 302), ("driver", 302), ("controller", 200), ("admin", 200)):
+        for role, want in ((None, 200), ("driver", 302), ("controller", 200), ("admin", 200)):
             self.assertEqual(self.call("/passed", role)[0], want, role)
 
     def test_server_driver_list_does_not_include_these(self):

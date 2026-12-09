@@ -21,8 +21,7 @@
   async function api(path, opts = {}) {
     const init = { method: opts.method || "GET", headers: {} };
     if (opts.body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(opts.body); }
-    const res = await fetch(path, init);
-    if (res.status === 401) { location.href = "/login"; throw new Error("Sign in to continue"); }
+    const res = await AuthGate.fetch(path, init);       // signed out: refused here, or the sign-in popup first
     if (!res.ok) {
       let msg = res.statusText;
       try { const j = await res.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) { /* not json */ }
@@ -199,15 +198,10 @@
     } catch (e) { $("#index-note").textContent = e.message; }
   }
 
-  async function start() {
-    try { S.me = await api("/api/me"); } catch (e) { return; }
-    if (!S.me.signed_in) { location.href = "/login"; return; }
-    if (S.me.role === "driver") { location.href = "/portal"; return; }
+  // What needs a session: the camera list, the index's state and the admin's rebuild button. Run on arrival when
+  // signed in, or after signing in through the popup (then the question that opened it is already on its way).
+  async function signedInParts() {
     try { S.cams = await api("/api/cameras"); } catch (e) { S.cams = []; }
-    $("#examples").innerHTML = EXAMPLES.map((x) => `<button type="button" class="q-ex">${esc(x)}</button>`).join("");
-    $("#examples").querySelectorAll(".q-ex").forEach((b) => b.onclick = () => { $("#question").value = b.textContent; ask(false); });
-    $("#ask").onsubmit = (e) => { e.preventDefault(); ask(false); };
-    $("#rerun").onclick = () => ask(true);
     if (S.me.role === "admin") {
       const rb = $("#rebuild"); rb.classList.remove("hidden");
       rb.onclick = async () => {
@@ -216,7 +210,23 @@
       };
     }
     await loadStatus();
+  }
+
+  async function start() {
+    S.me = await AuthGate.ready;
+    if (S.me.signed_in && S.me.role === "driver") { location.href = "/portal"; return; }
+    AuthGate.onSignIn(async (me) => { S.me = me; if (window.Session) window.Session.refresh(); await signedInParts(); });
+    $("#examples").innerHTML = EXAMPLES.map((x) => `<button type="button" class="q-ex">${esc(x)}</button>`).join("");
+    $("#examples").querySelectorAll(".q-ex").forEach((b) => b.onclick = () => { $("#question").value = b.textContent; ask(false); });
+    $("#ask").onsubmit = (e) => { e.preventDefault(); ask(false); };
+    $("#rerun").onclick = () => ask(true);
     const q = new URLSearchParams(location.search).get("q");
+    if (!S.me.signed_in) {          // the form is there to use; asking opens the sign-in popup, nothing is asked before
+      $("#index-note").textContent = "Visitor view: sign in to ask. Answers come from the analysed video, which only signed-in staff can see.";
+      if (q) $("#question").value = q;
+      return;
+    }
+    await signedInParts();
     if (q) { $("#question").value = q; ask(false); } else $("#question").focus();
   }
   document.addEventListener("DOMContentLoaded", () => { try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* storage blocked */ } start(); });

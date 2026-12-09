@@ -20,8 +20,7 @@
   async function api(path, opts = {}) {
     const init = { method: opts.method || "GET", headers: {} };
     if (opts.body !== undefined) { init.headers["content-type"] = "application/json"; init.body = JSON.stringify(opts.body); }
-    const res = await fetch(path, init);
-    if (res.status === 401) { location.href = "/login"; throw new Error("Sign in to continue"); }
+    const res = await AuthGate.fetch(path, init);       // signed out: refused here, or the sign-in popup first
     if (!res.ok) {
       let msg = res.statusText, problems = null;
       try {
@@ -636,8 +635,11 @@
   }
 
   async function start() {
-    try { S.me = await api("/api/me"); } catch (e) { return; }
-    if (!S.me.signed_in) { location.href = "/login"; return; }
+    S.me = await AuthGate.ready;
+    if (!S.me.signed_in) {          // no map, no network, no live state: a sign-in prompt in the map's place
+      AuthGate.prompt($("#city-map"), "Sign in as traffic police or staff to see the 3D city, the traffic the cameras measure and the signal plans.");
+      return;
+    }
     if (S.me.role === "driver") { location.href = "/portal"; return; }
     $("#who").textContent = isAdmin() ? "" : "View only";      // name, role and Sign out: session.js
     if (isAdmin()) $("#tab-edit").classList.remove("hidden");

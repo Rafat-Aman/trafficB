@@ -59,11 +59,14 @@ DISTRICTS = {
     "Sirajganj": "সিরাজগঞ্জ", "Sunamganj": "সুনামগঞ্জ", "Sylhet": "সিলেট", "Tangail": "টাঙ্গাইল",
     "Thakurgaon": "ঠাকুরগাঁও",
 }
-# Capitals mark the retroflex letters (TA ট, THA ঠ, DA ড, DHA ঢ), lower case the dental ones (Ta ত, Tha থ, Da দ,
-# Dha ধ), as in ITRANS. The model's plate TEXT upper-cases the letter, so its text cannot tell these pairs apart.
+# The team model's own names for the look-alike letters. They follow the BLPD dataset v4 was built from, NOT a
+# capitals rule: Ta ট, Da ড, DA দ, Tha থ, THA ঠ, DHA ঢ (checked 2026-11-28 on BLPD's letter pictures, v4's reads of
+# them, and v4's reads on Dataset02: trucks' ট is "Ta", CNGs' থ is "Tha"). TA ত and Dha ধ are the two left over;
+# neither appears on our roads yet. An earlier table (2026-11-27) had Ta/TA and Da/DA the other way round; no label
+# used them. The model's plate TEXT upper-cases the letter, so its text cannot tell these pairs apart.
 LETTERS = {
     "A": "অ", "I": "ই", "U": "উ", "E": "এ", "Ka": "ক", "Kha": "খ", "Ga": "গ", "Gha": "ঘ", "Cha": "চ", "Chha": "ছ",
-    "Ja": "জ", "Jha": "ঝ", "TA": "ট", "THA": "ঠ", "DA": "ড", "DHA": "ঢ", "Ta": "ত", "Tha": "থ", "Da": "দ",
+    "Ja": "জ", "Jha": "ঝ", "Ta": "ট", "THA": "ঠ", "Da": "ড", "DHA": "ঢ", "TA": "ত", "Tha": "থ", "DA": "দ",
     "Dha": "ধ", "Na": "ন", "Pa": "প", "Pha": "ফ", "Ba": "ব", "Bha": "ভ", "Ma": "ম", "Ya": "য", "Ra": "র", "La": "ল",
     "Sha": "শ", "Sa": "স", "Ha": "হ",
 }
@@ -328,12 +331,14 @@ class LabelStore:
     the page is told it was saved. A line cut short by a crash is skipped (and the file is repaired before the next
     append, so the following answer is not glued onto it)."""
 
-    def __init__(self, path):
+    def __init__(self, path, repair=True):
+        """repair=False only reads: for tools that look at the file while the labelling server may be writing it."""
         self.path = Path(path)
         self.lock = threading.Lock()
         self.latest = {}
         self.added = 0
         self.bad_lines = 0
+        self.repair = repair
         if self.path.exists():
             self._load()
 
@@ -349,7 +354,7 @@ class LabelStore:
                 continue
             if isinstance(rec, dict) and isinstance(rec.get("id"), str):
                 self.latest[rec["id"]] = rec
-        if raw and not raw.endswith(b"\n"):
+        if self.repair and raw and not raw.endswith(b"\n"):
             with open(self.path, "ab") as f:
                 f.write(b"\n")
 

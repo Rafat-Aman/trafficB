@@ -20,13 +20,18 @@
 
   function render(root, App) {
     const { api, esc, toast, fail, confirmBox, state } = App;
-    const admin = !!(state.me && state.me.role === "admin");
+    // Asked each time: a visitor who signs in through the popup becomes an administrator without a redraw.
+    const isAdmin = () => !!(state.me && state.me.role === "admin");
+    const admin = isAdmin();
+    // A visitor (signed out) sees the form an administrator sees; sending it opens the sign-in popup first
+    // (App.postForm goes through authgate.js), and the list of jobs stays a sign-in prompt until then.
+    const visitor = !App.signedIn();
     let configured = state.meta ? state.meta.gpu_configured !== false : true;
     let ttl = 3, jobs = [], timer = null, alive = true, busy = false;
 
     root.innerHTML = `<div class="stack">
       <div id="gpu-note"></div>
-      ${admin ? `<div class="card" id="gpu-form-card">
+      ${admin || visitor ? `<div class="card" id="gpu-form-card">
         <div class="card-head"><h2>Analyse a video (GPU)</h2></div>
         <form class="stack" id="gpu-form" autocomplete="off" novalidate>
           <label class="field">Video file<input type="file" id="g-file" accept="video/*,.mp4,.mov,.mkv,.avi,.ts,.webm,.ogv,.mpg,.wmv,.3gp"></label>
@@ -42,6 +47,8 @@
             <label class="field">Length (seconds), optional<input id="g-len" inputmode="decimal" placeholder="whole video" autocomplete="off">
               <span class="hint">5 to 3600. Both empty = the whole video.</span></label>
           </div>
+          <label class="field"><span><input type="checkbox" id="g-helmet"> Also check helmets (test)</span>
+            <span class="hint">The helmet check is not retrained yet. Its cases always go to police review, never straight to a citation.</span></label>
           <label class="field">Recording start time, optional<input type="datetime-local" step="1" id="g-when">
             <span class="hint">Leave empty to read it from the name or file. Needed for real times on notices.</span></label>
           <div id="g-prog" class="progress hidden"><div style="width:0"></div></div>
@@ -63,7 +70,8 @@
     };
 
     // ---- the jobs table
-    const trimText = (j) => (j.trim ? `from ${esc(j.trim.start_s)} s, ${esc(j.trim.duration_s)} s long` : "whole video");
+    const trimText = (j) => (j.trim ? `from ${esc(j.trim.start_s)} s, ${esc(j.trim.duration_s)} s long` : "whole video")
+      + ((j.extra_rules || []).includes("V6") ? ' <span class="chip">+ helmet test</span>' : "");
     const countsCell = (j) => {
       if (j.cases === undefined || j.cases === null) return '<span class="muted">–</span>';
       const c = counts.get(j.id);
@@ -76,8 +84,8 @@
       const reportUrl = j.report_url ? j.report_url.replace(/\/?$/, "/") + "index.html" : "";
       const buttons = [];
       if (reportUrl) buttons.push(`<a class="btn small" href="${esc(reportUrl)}" target="_blank" rel="noopener" title="The detailed report of this analysis (opens in a new tab)">Report</a>`);
-      if (admin && CANCELLABLE.includes(j.status)) buttons.push(`<button class="btn small danger" type="button" data-gpu="cancel" data-id="${esc(j.id)}">Cancel</button>`);
-      if (admin && !ACTIVE.includes(j.status)) {
+      if (isAdmin() && CANCELLABLE.includes(j.status)) buttons.push(`<button class="btn small danger" type="button" data-gpu="cancel" data-id="${esc(j.id)}">Cancel</button>`);
+      if (isAdmin() && !ACTIVE.includes(j.status)) {
         const gone = j.deleted_at && j.video_source !== "drive";
         buttons.push(`<button class="btn small" type="button" data-gpu="rerun" data-id="${esc(j.id)}"${gone ? ' disabled title="The video was removed from the site: upload it again"' : ""}>Analyse again</button>`);
       }
@@ -97,7 +105,7 @@
       $("#gpu-jobs").innerHTML = jobs.length
         ? `<table class="list"><tr><th>Video</th><th>Part analysed</th><th>Status</th><th>Sent</th><th>Cases found</th><th><span class="sr-only">Actions</span></th></tr>${jobs.map(row).join("")}</table>
            <div class="small muted" style="padding:8px 14px">Under each count: cases the AI check issued by itself · cases waiting for the police · cases the AI check thinks are not violations. Open a case to read the AI check's note.</div>`
-        : `<div class="empty">No videos have been sent for analysis yet.${admin ? " Choose a video file or paste a Google Drive link above, then press <b>Analyse on GPU</b>." : " An administrator sends them; the cases found appear under Review."}</div>`;
+        : `<div class="empty">No videos have been sent for analysis yet.${isAdmin() ? " Choose a video file or paste a Google Drive link above, then press <b>Analyse on GPU</b>." : " An administrator sends them; the cases found appear under Review."}</div>`;
     }
 
     // The auto / police split comes from the cases themselves (their Qwen review), asked once for each state of a job.
@@ -146,7 +154,7 @@
 
     root.addEventListener("click", async (e) => {
       const b = e.target.closest("[data-gpu]");
-      if (!b || !admin) return;
+      if (!b || !isAdmin()) return;
       const id = b.dataset.id, job = jobs.find((j) => j.id === id);
       try {
         if (b.dataset.gpu === "cancel") {
@@ -178,6 +186,7 @@
         fd.append("start_time", $("#g-when").value || "");
         fd.append("start_s", $("#g-start").value.trim());
         fd.append("duration_s", $("#g-len").value.trim());
+        if ($("#g-helmet").checked) fd.append("helmet", "1");
         if (file) fd.append("file", file); else fd.append("drive_url", link);
         busy = true;
         note();
@@ -191,17 +200,22 @@
           toast(`Sent <b>${esc(job.video_name || "video")}</b> to the GPU service. It starts when the one before it is finished.`, "ok", null, 5000);
           form.reset();
           status.textContent = "";
+          if (visitor) App.route();             // signed in on the way: draw the control room with its data now
         }).catch((x) => { err.textContent = x.message; status.textContent = ""; }).finally(() => {
           busy = false;
           prog.classList.add("hidden");
           note();
-          load();
+          if (App.signedIn()) load();
         });
       };
     }
 
     note();
     App.onLeave(() => { alive = false; clearTimeout(timer); });
+    if (visitor) {
+      window.AuthGate.prompt($("#gpu-jobs"), "Sign in to see the videos sent for analysis and what was found in them.");
+      return;
+    }
     return load();
   }
 

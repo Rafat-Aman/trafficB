@@ -40,7 +40,7 @@ asking the lead. Every agent codes against THIS file, so keep names exactly as w
 | `RUNPOD_ENDPOINT_ID` | `abc123` | the Serverless endpoint |
 | `GPU_LINK_SECRET` | (secret, 64 hex) | HMAC key for the signed links |
 | `GPU_JOB_TIMEOUT_MIN` | `120` | Runpod executionTimeout for one job |
-| `GPU_RULES` | `V4,V5,V12,V13` | codes imported as cases (V6 helmet stays off until retrained) |
+| `GPU_RULES` | `V4,V5,V12,V13` | codes imported as cases (V6 helmet stays off until retrained; one job can still test it, see below) |
 | `UPLOAD_TTL_DAYS` | `3` | raw upload + run files deleted this long after last use |
 | `DASHSCOPE_API_KEY`, `QWEN_BASE_URL` | (secret), workspace URL | Qwen, OpenAI-compatible chat endpoint |
 | `QWEN_REVIEW_MODEL` | `qwen3-vl-plus` | |
@@ -49,6 +49,8 @@ asking the lead. Every agent codes against THIS file, so keep names exactly as w
 | `PUBLIC_BASE_URL` | `https://trafficbd.me` | already set; used to build the signed links |
 
 Code reads these with `os.environ.get`, at call time (tests set them with monkeypatch).
+
+**Helmet test on one job (2026-11-29).** The GPU page's **Also check helmets (test)** box adds V6 to that job only (`gpu_jobs.TEST_RULES`, stored in the job's `extra_rules`; a re-run keeps it). The worker runs the helmet stage and the site imports V6 cases for that job. A V6 case is never issued automatically: `vlm_review` has no driver explanation for V6, so it always goes to police review, with the AI check's verdict as advice. Every other job keeps `GPU_RULES`.
 
 ## 2. Login policy: `surveillance/access_policy.py` (site-backend agent)
 

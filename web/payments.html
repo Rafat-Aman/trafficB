@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fines and payments - Traffic Surveillance</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/app.css">
-  <link rel="stylesheet" href="/static/payments.css">
+  <link rel="stylesheet" href="/static/app.css?v=20261209">
+  <link rel="stylesheet" href="/static/payments.css?v=20261209">
 </head>
 <body class="pay-page">
   <header class="pay-top">
-    <a class="btn small ghost" href="/">&larr; Back to dashboard</a>
+    <a class="btn small ghost embed-hide" href="/">&larr; Back to dashboard</a>
     <h1>Fines and payments</h1>
     <span class="spacer"></span>
     <div data-session></div>
@@ -25,7 +25,8 @@
     <section id="pane" class="card" aria-live="polite"></section>
   </main>
   <div id="toast" class="pay-toast hidden" role="status"></div>
-  <script src="/static/session.js"></script>
-  <script src="/static/payments.js"></script>
+  <script src="/static/authgate.js?v=20261209" data-roles="admin"></script>
+  <script src="/static/session.js?v=20261209"></script>
+  <script src="/static/payments.js?v=20261209"></script>
 </body>
 </html>
