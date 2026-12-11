@@ -267,7 +267,7 @@
   // Hiding a control is a courtesy to the user, not a security measure: the server refuses the request
   // regardless of what the page chose to draw.
   const isAdmin = () => state.me && state.me.role === "admin";
-  const EMBEDDED = new Set(["map", "city", "query", "storage", "passed", "payments"]);
+  const EMBEDDED = new Set(["map", "city", "corridor", "query", "storage", "passed", "payments"]);
   // ANALYSIS_BACKEND=runpod: videos are analysed on the GPU service (web/gpu.js), so the controls that start, stop or
   // set up a camera on this machine are not offered. The server answers 410 to them anyway.
   // Signed out there is no /api/meta; the page itself says which kind of analysis the server runs (server.py index).

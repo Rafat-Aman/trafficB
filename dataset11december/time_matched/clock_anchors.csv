@@ -1,0 +1,20 @@
+location,video,source_pts_s,next_source_pts_s,displayed_dhaka_time,reference_method,estimated_clip_start_dhaka
+Kuril,recordings/A001_12111226_C002.mov,8.631667,8.665000,12:26:58,Wristwatch second changes,2026-12-11T12:26:21.000+06:00
+Kuril,recordings/A001_12111226_C002.mov,9.598333,9.631667,12:26:59,Wristwatch second changes,2026-12-11T12:26:21.000+06:00
+Kuril,recordings/A001_12111229_C004.mov,3.133333,3.166667,12:29:53,Wristwatch second changes,2026-12-11T12:29:21.000+06:00
+Kuril,recordings/A001_12111229_C004.mov,4.133333,4.166667,12:29:54,Wristwatch second changes,2026-12-11T12:29:21.000+06:00
+Kuril,recordings/A001_12111244_C005.mov,0.966667,1.000000,12:45:00,Wristwatch second changes,2026-12-11T12:44:30.000+06:00
+Kuril,recordings/A001_12111244_C005.mov,1.966667,2.000000,12:45:01,Wristwatch second changes,2026-12-11T12:44:30.000+06:00
+Kuril,recordings/A001_12111244_C005.mov,2.933333,2.966667,12:45:02,Wristwatch second changes,2026-12-11T12:44:30.000+06:00
+Shewra,recordings/A001_12111225_C001.mov,5.766667,,12:25:11.171,Phone website fractional readings,2026-12-11T12:25:05.406+06:00
+Shewra,recordings/A001_12111225_C001.mov,6.366667,,12:25:11.774,Phone website fractional readings,2026-12-11T12:25:05.406+06:00
+Shewra,recordings/A001_12111225_C001.mov,6.566667,,12:25:11.974,Phone website fractional readings,2026-12-11T12:25:05.406+06:00
+Shewra,recordings/A001_12111225_C001.mov,7.365000,,12:25:12.772,Phone website fractional readings,2026-12-11T12:25:05.406+06:00
+Shewra,recordings/A001_12111236_C003.mov,2.400000,,12:36:56.681,Phone website fractional readings,2026-12-11T12:36:54.280+06:00
+Shewra,recordings/A001_12111236_C003.mov,2.800000,,12:36:57.080,Phone website fractional readings,2026-12-11T12:36:54.280+06:00
+Shewra,recordings/A001_12111236_C003.mov,4.000000,,12:36:58.284,Phone website fractional readings,2026-12-11T12:36:54.280+06:00
+Shewra,recordings/A001_12111236_C003.mov,5.000000,,12:36:59.277,Phone website fractional readings,2026-12-11T12:36:54.280+06:00
+Kurmitola,recordings/20261211_122716.mp4,37.773267,37.789922,12:27:55,Displayed Dhaka time second changes,2026-12-11T12:27:17.185+06:00
+Kurmitola,recordings/20261211_122716.mp4,38.806160,38.822810,12:27:56,Displayed Dhaka time second changes,2026-12-11T12:27:17.185+06:00
+Kurmitola,recordings/20261211_122716.mp4,39.806490,39.823140,12:27:57,Displayed Dhaka time second changes,2026-12-11T12:27:17.185+06:00
+Kurmitola,recordings/20261211_123742.mp4,33.241667,33.275000,12:38:16,Displayed Dhaka time second change; 12:38:15 visible beforehand,2026-12-11T12:37:42.742+06:00

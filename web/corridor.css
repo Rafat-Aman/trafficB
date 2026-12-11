@@ -1,0 +1,123 @@
+/* Corridor 3D: a dark, car-dashboard look over a full-window WebGL view. */
+:root {
+  --bg: #0b1016; --panel: rgba(16, 22, 30, 0.86); --panel-2: rgba(28, 36, 48, 0.92); --line: rgba(255, 255, 255, 0.10);
+  --fg: #e8edf3; --dim: #93a1b1; --accent: #3e8cff; --seen: #3ddc97; --est: #f2b84b; --warn: #ff7a59;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Bengali", sans-serif;
+}
+body.day { --bg: #dfe5ea; --panel: rgba(255, 255, 255, 0.88); --panel-2: rgba(245, 247, 250, 0.95); --line: rgba(0, 0, 0, 0.10);
+  --fg: #16202b; --dim: #5d6b7a; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 14px/1.35 var(--font); }
+button, select { font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  padding: 5px 10px; cursor: pointer; }
+button:hover, select:hover { border-color: var(--accent); }
+button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:focus-visible, select:focus-visible, .track:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hidden { display: none !important; }
+
+#stage { position: fixed; inset: 0; }
+#stage canvas { display: block; }
+
+.topbar { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 8px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; backdrop-filter: blur(6px); z-index: 5; }
+.topbar .back { color: var(--dim); text-decoration: none; }
+.topbar .title { display: flex; flex-direction: column; }
+.topbar .title span { color: var(--dim); font-size: 12px; }
+.topbar .clock { margin-left: auto; font: 600 22px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.04em; min-width: 7.6em; text-align: center; }
+.topbar .modes, .topbar .toggles { display: flex; gap: 6px; align-items: center; }
+html.ag-embedded .embed-hide { display: none; }
+
+/* the car-dashboard card, top left */
+.hud { position: fixed; top: 84px; left: 10px; width: 300px; padding: 14px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; z-index: 4; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; }
+.hud-speed { font: 700 52px/0.9 var(--font); letter-spacing: -0.02em; grid-row: span 1; }
+.hud-speed small { display: block; font: 500 12px var(--font); color: var(--dim); letter-spacing: 0.06em; text-transform: uppercase; }
+.hud-limit { justify-self: end; align-self: start; width: 46px; height: 46px; border-radius: 50%; border: 5px solid #d62f2f; background: #fff;
+  color: #111; font: 800 18px/36px var(--font); text-align: center; }
+.hud-body { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
+.hud-what { font-weight: 600; font-size: 16px; }
+.hud-plate { display: inline-block; align-self: flex-start; padding: 2px 8px; border-radius: 4px; background: #fff; color: #111;
+  font: 600 14px var(--font); border: 1px solid #999; }
+.hud-state { color: var(--dim); font-size: 12px; }
+.hud-state.seen { color: var(--seen); }
+.hud-state.est { color: var(--est); }
+.hud-route { list-style: none; display: flex; gap: 0; padding: 0; margin: 4px 0 0; }
+.hud-route li { flex: 1; position: relative; text-align: center; font-size: 12px; color: var(--dim); padding-top: 16px; }
+.hud-route li::before { content: ""; position: absolute; top: 3px; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
+  border: 2px solid var(--dim); background: transparent; }
+.hud-route li::after { content: ""; position: absolute; top: 8px; left: calc(50% + 7px); right: calc(-50% + 7px); height: 2px; background: var(--line); }
+.hud-route li:last-child::after { display: none; }
+.hud-route li.yes { color: var(--fg); }
+.hud-route li.yes::before { background: var(--seen); border-color: var(--seen); }
+.hud-route li.now::before { box-shadow: 0 0 0 4px rgba(61, 220, 151, 0.35); }
+.hud-body { position: relative; }
+.hud-close { position: absolute; top: -3px; right: -4px; width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--line);
+  background: transparent; color: var(--fg); font: 600 18px/1 var(--font); cursor: pointer; }
+.hud-close:hover { background: var(--line); }
+.hud-close:not(.hidden) + .hud-what { padding-right: 28px; }
+.hud-desc { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--fg); }
+.hud-seen { width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.hud-seen th { text-align: left; font-weight: 500; color: var(--dim); padding: 2px 4px 3px 0; border-bottom: 1px solid var(--line); }
+.hud-seen td { padding: 3px 4px 2px 0; }
+.hud-journey { font-size: 12px; color: var(--dim); display: flex; flex-direction: column; gap: 2px; }
+.hud-journey b { color: var(--fg); font-weight: 600; }
+.hud-thumbs { display: flex; gap: 6px; }
+.hud-thumbs figure { margin: 0; flex: 1; min-width: 0; }
+.hud-thumbs img { width: 100%; height: 70px; object-fit: contain; background: #000; border-radius: 6px; display: block; }
+.hud-thumbs figcaption { font-size: 10px; color: var(--dim); text-align: center; }
+
+.panel { position: fixed; right: 10px; top: 84px; bottom: 74px; width: min(420px, 34vw); padding: 10px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 14px; z-index: 4; overflow: auto; }
+.panel h2 { font-size: 15px; margin: 2px 2px 8px; }
+.videos { display: flex; flex-direction: column; gap: 8px; }
+.vid { position: relative; }
+.vid-label { font-size: 12px; color: var(--dim); margin: 0 2px 3px; display: flex; justify-content: space-between; }
+.vid-wrap { position: relative; background: #000; border-radius: 8px; overflow: hidden; }
+.vid video { width: 100%; max-height: 30vh; display: block; object-fit: contain; }
+.vid canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.vid-off { display: none; padding: 24px; text-align: center; color: var(--dim); background: rgba(0, 0, 0, 0.35); border-radius: 8px; }
+.vid.off .vid-wrap { display: none; }
+.vid.off .vid-off { display: block; }
+.stats { left: auto; }
+.stats .chart { margin: 6px 0 14px; }
+.stats .chart h3 { font-size: 13px; margin: 0 0 4px; color: var(--dim); font-weight: 600; }
+.stats .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }
+.stats svg text { fill: var(--dim); font-size: 10px; }
+.stats .note { font-size: 11px; color: var(--dim); }
+
+.timebar { position: fixed; left: 10px; right: 10px; bottom: 10px; display: flex; gap: 10px; align-items: center; padding: 8px 12px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 14px; z-index: 5; }
+.timebar .play { width: 40px; height: 34px; font-size: 16px; }
+.track { position: relative; flex: 1; height: 38px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); cursor: pointer; }
+.track .cov { position: absolute; left: 0; right: 0; height: 7px; }
+.track .cov[data-cam="kuril"] { top: 6px; }
+.track .cov[data-cam="shewra"] { top: 16px; }
+.track .cov[data-cam="kurmitola"] { top: 26px; }
+.track .cov i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: #3e8cff; opacity: 0.75; }
+.track .cov[data-cam="shewra"] i { background: #3ddc97; }
+.track .cov[data-cam="kurmitola"] i { background: #f2b84b; }
+.track .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: #fff; box-shadow: 0 0 6px rgba(255, 255, 255, 0.8); pointer-events: none; }
+body.day .track .head { background: #111; }
+
+.attrib { position: fixed; left: 14px; bottom: 66px; font-size: 10px; color: var(--dim); z-index: 3; }
+.attrib a { color: var(--dim); }
+.loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; color: var(--dim); background: var(--bg); z-index: 9; }
+.toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); padding: 8px 14px; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 10px; z-index: 8; }
+.label3d { position: absolute; pointer-events: none; font: 600 11px var(--font); color: #fff; text-shadow: 0 1px 2px #000;
+  white-space: nowrap; transform: translate(-50%, -100%); }
+@media (max-width: 800px) {
+  .hud { width: calc(100% - 20px); grid-template-columns: auto 1fr; }
+  .panel { width: calc(100% - 20px); top: auto; height: 40vh; }
+  .topbar .title span { display: none; }
+}
+body.clean .topbar, body.clean .hud, body.clean .timebar, body.clean .attrib, body.clean .panel { display: none !important; }
+/* Google 3D view: Google's logo and the credits of the tiles on screen, never covered (Map Tiles API policy) */
+.gattrib { position: fixed; left: 14px; bottom: 66px; z-index: 6; display: flex; align-items: center; gap: 8px; max-width: 70vw;
+  font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: auto; }
+.gattrib img { height: 18px; width: auto; display: block; }
+body.google .attrib { display: none; }
+/* minimap: the stretch from above, cameras and their view zones, every vehicle as a dot */
+#minimap { position: fixed; right: 10px; bottom: 74px; width: 210px; height: 210px; border-radius: 12px; z-index: 3;
+  background: var(--panel); border: 1px solid var(--line); cursor: pointer; }
+body.clean #minimap { display: none; }

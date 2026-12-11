@@ -22,7 +22,7 @@
 
   // Pages that open inside the control room (app.js pageEmbedded). Opened on their own, they go to the control room
   // at that page, so the menu is always there; inside it, they hand sign-in to the control room's own gate (`host`).
-  const EMBEDDABLE = { "/map": "map", "/city": "city", "/query": "query", "/storage": "storage", "/passed": "passed", "/payments": "payments" };
+  const EMBEDDABLE = { "/map": "map", "/city": "city", "/corridor": "corridor", "/query": "query", "/storage": "storage", "/passed": "passed", "/payments": "payments" };
   let host = null;
   try {
     if (window.parent !== window && window.parent.location.origin === location.origin && window.parent.AuthGate) host = window.parent.AuthGate;

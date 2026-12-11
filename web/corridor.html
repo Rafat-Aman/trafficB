@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Corridor 3D - Kuril to Kurmitola</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/corridor.css?v=20261211">
+  <script type="importmap">
+  {"imports": {
+    "three": "/static/vendor/three-r170/three.module.min.js",
+    "three/addons/": "/static/vendor/three-r170/addons/",
+    "3d-tiles-renderer/three": "/static/vendor/3d-tiles-renderer-0.5.4/index.three.js",
+    "3d-tiles-renderer/three/plugins": "/static/vendor/3d-tiles-renderer-0.5.4/index.three-plugins.js",
+    "3d-tiles-renderer/core/plugins": "/static/vendor/3d-tiles-renderer-0.5.4/index.core-plugins.js"
+  }}
+  </script>
+</head>
+<body>
+  <div id="stage" aria-label="3D view of New Airport Road from Kuril to Kurmitola with the vehicles the three cameras saw"></div>
+
+  <header class="topbar">
+    <a class="back embed-hide" href="/" id="back-link">&larr; Dashboard</a>
+    <div class="title">
+      <b>New Airport Road</b>
+      <span>Kuril &rarr; Shewra &rarr; Kurmitola &middot; 11 Dec 2026</span>
+    </div>
+    <div class="clock" id="clock" aria-live="off">--:--:--</div>
+    <div class="modes" role="group" aria-label="View">
+      <button data-mode="overview" class="on" title="Free view over the whole stretch (drag to turn, scroll to zoom)">Overview</button>
+      <button data-mode="follow" title="Ride behind the selected vehicle">Follow</button>
+      <button data-mode="camera" title="Look through one of the three footbridge cameras">Camera</button>
+      <select id="camera-pick" aria-label="Which camera" class="hidden">
+        <option value="kuril">Kuril</option><option value="shewra">Shewra</option><option value="kurmitola">Kurmitola</option>
+      </select>
+    </div>
+    <div class="toggles">
+      <button id="btn-videos" title="The three real videos, in step with the 3D">Videos</button>
+      <button id="btn-stats" title="Journey times, speeds, vehicles per minute">Stats</button>
+      <button id="btn-theme" title="Night / day look">Day</button>
+      <button id="btn-google" title="Google's photorealistic 3D of the road, streamed live each time (Google does not allow saving it)">Google 3D</button>
+    </div>
+  </header>
+
+  <section class="hud" id="hud" aria-live="polite">
+    <div class="hud-speed"><span id="hud-kmh">--</span><small>km/h</small></div>
+    <div class="hud-limit" title="Speed limit on this road (OpenStreetMap)">60</div>
+    <div class="hud-body">
+      <button class="hud-close hidden" id="hud-close" aria-label="Close this vehicle's details">&times;</button>
+      <div class="hud-what" id="hud-what">Click a vehicle</div>
+      <p class="hud-desc hidden" id="hud-desc"></p>
+      <div class="hud-plate hidden" id="hud-plate"></div>
+      <div class="hud-state" id="hud-state">Solid = seen by a camera &middot; see-through = estimated between cameras</div>
+      <ol class="hud-route" id="hud-route">
+        <li data-cam="kuril">Kuril</li><li data-cam="shewra">Shewra</li><li data-cam="kurmitola">Kurmitola</li>
+      </ol>
+      <table class="hud-seen hidden" id="hud-seen"><thead><tr><th>Camera</th><th>In view at</th><th>Speed</th><th>Lane</th></tr></thead><tbody></tbody></table>
+      <div class="hud-journey" id="hud-journey"></div>
+      <div class="hud-thumbs" id="hud-thumbs"></div>
+    </div>
+  </section>
+
+  <aside class="panel videos hidden" id="videos" aria-label="Real camera videos">
+    <div class="vid" data-cam="kuril"><div class="vid-label">Kuril <span></span></div><div class="vid-wrap"><video muted playsinline preload="auto"></video><canvas></canvas></div><div class="vid-off">not recording</div></div>
+    <div class="vid" data-cam="shewra"><div class="vid-label">Shewra <span></span></div><div class="vid-wrap"><video muted playsinline preload="auto"></video><canvas></canvas></div><div class="vid-off">not recording</div></div>
+    <div class="vid" data-cam="kurmitola"><div class="vid-label">Kurmitola <span></span></div><div class="vid-wrap"><video muted playsinline preload="auto"></video><canvas></canvas></div><div class="vid-off">not recording</div></div>
+  </aside>
+
+  <aside class="panel stats hidden" id="stats" aria-label="Journey statistics">
+    <h2>Journeys between the cameras</h2>
+    <div id="stats-body"></div>
+  </aside>
+
+  <footer class="timebar">
+    <button id="play" class="play" aria-label="Play">&#9654;</button>
+    <select id="speed" aria-label="Playback speed">
+      <option value="0.5">&frac12;&times;</option><option value="1" selected>1&times;</option>
+      <option value="2">2&times;</option><option value="4">4&times;</option><option value="8">8&times;</option>
+    </select>
+    <div class="track" id="track" role="slider" aria-label="Time" tabindex="0">
+      <div class="cov" data-cam="kuril" title="Kuril recording"></div>
+      <div class="cov" data-cam="shewra" title="Shewra recording"></div>
+      <div class="cov" data-cam="kurmitola" title="Kurmitola recording"></div>
+      <div class="head" id="head"></div>
+    </div>
+    <button id="next-matched" title="Jump to and follow a vehicle that all three cameras saw">Next 3-camera vehicle</button>
+  </footer>
+
+  <div class="gattrib hidden" id="gattrib"><img alt="Google" src="https://maps.gstatic.com/mapfiles/api-3/images/google_white5_hdpi.png" height="18"><span id="gattrib-text">Google Maps</span></div>
+  <div class="attrib">Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &middot; vehicles from the three footbridge videos</div>
+  <div class="loading" id="loading">Loading the road&hellip;</div>
+  <div class="toast hidden" id="toast" role="status"></div>
+
+  <script src="/static/authgate.js?v=20261211" onerror="this.remove()"></script>
+  <script type="module" src="/static/corridor.js?v=20261211"></script>
+</body>
+</html>
