@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import osm as OSM
 from . import site as SITE
 
 EST_HZ = 2.0           # samples per second of an estimated segment (a smooth curve: the page interpolates)
@@ -264,6 +265,8 @@ def write(out_dir, osm_scene, site_cal, recs, packs, cameras, links, log=print):
     scene.update(site=SITE.SITE_ID, title=SITE.TITLE, timeline_start=SITE.TIMELINE_START.isoformat(),
                  duration=max(r.t_end for lst in recs.values() for r in lst), lane_w=site_cal["lane_w_assumed"])
     cams = []
+    road = OSM.Polyline(osm_scene["corridor"]["line"])
+    origin = (osm_scene["origin"]["lat"], osm_scene["origin"]["lon"])
     for c in SITE.CAMERAS:
         cc = site_cal["cameras"][c["id"]]
         fits = list(cc["fits"].values())
@@ -315,6 +318,14 @@ def write(out_dir, osm_scene, site_cal, recs, packs, cameras, links, log=print):
                         if not (dst / f.name).exists():
                             shutil.copyfile(f, dst / f.name)
             cam["recordings"].append(rec)
+        # where the phone stood and which way it looked, for maps: the first recording's pose (the camera looks
+        # along the road, the direction of travel)
+        pose = next((r["pose"] for r in cam["recordings"] if r.get("pose")), {"d": 0.0})
+        x, y = road.frame(cc["s"], pose["d"])
+        lat, lon = OSM.to_latlon(x, y, origin)
+        dx, dy = road.smoothed_dir(cc["s"])
+        cam.update(lat=round(float(lat), 7), lon=round(float(lon), 7),
+                   heading_deg=round(float(math.degrees(math.atan2(dx, dy))) % 360, 1))
         if master.get("dash_measured"):
             cam["dash"] = master["dash_measured"]
         x0 = x_mid if x_mid is not None else 0.0

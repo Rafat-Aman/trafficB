@@ -70,6 +70,44 @@ class Line {
     return [a.x + h.dy * d, a.y - h.dx * d];       // right of travel = (dy, -dx)
   }
   world(s, d, h = 0) { const [x, y] = this.xy(s, d); return new THREE.Vector3(x, h, -y); }
+  /* arc length s and offset d (right of travel) of the nearest point of the line to (x, y) */
+  project(x, y) {
+    let best = { s: 0, d: 0, dist: Infinity };
+    for (let i = 0; i < this.dir.length; i++) {
+      const p = this.p[i], u = this.dir[i], L = this.cum[i + 1] - this.cum[i];
+      const t = Math.max(0, Math.min(L, (x - p[0]) * u[0] + (y - p[1]) * u[1]));
+      const cx = p[0] + u[0] * t, cy = p[1] + u[1] * t, dist = Math.hypot(x - cx, y - cy);
+      if (dist < best.dist) best = { s: this.cum[i] + t, d: (x - cx) * u[1] - (y - cy) * u[0], dist };
+    }
+    return best;
+  }
+}
+
+/* The page shows only the stretch the cameras cover (from a little before Kuril to a little past Kurmitola) and the
+   view cannot leave it: the rest of the city is not drawn. ?city shows the whole map again (for checking). */
+const WHOLE_CITY = PARAMS.has("city");
+const CORR = { s0: 0, s1: 0, keep: 150, move: 45 };
+function corridorOnly(sc) {
+  if (WHOLE_CITY) return;
+  const L = new Line(sc.corridor.line), camS = sc.cameras.map((c) => c.s);
+  CORR.s0 = Math.min(...camS) - 130; CORR.s1 = Math.max(...camS) + 190;
+  const near = (x, y, pad = 0) => { const p = L.project(x, y); return p.s >= CORR.s0 - 80 - pad && p.s <= CORR.s1 + 80 + pad && Math.abs(p.d) <= CORR.keep + pad; };
+  const centre = (poly) => poly.reduce((a, p) => [a[0] + p[0] / poly.length, a[1] + p[1] / poly.length], [0, 0]);
+  sc.buildings = sc.buildings.filter((b) => b.poly.length && near(...centre(b.poly)));
+  sc.areas = sc.areas.filter((a) => a.poly.length && a.poly.some((p) => near(p[0], p[1])));
+  sc.trees = (sc.trees || []).filter((t) => near(t[0], t[1]));
+  sc.roads = sc.roads.filter((r) => r.id === sc.corridor.way || r.line.some((p) => near(p[0], p[1])));
+  sc.footbridges = sc.footbridges.filter((f) => (f.line || f.poly || [[0, 0]]).some((p) => near(p[0], p[1], 40)));
+  if (sc.stops) sc.stops = sc.stops.filter((s) => s.xy && near(s.xy[0], s.xy[1]));
+}
+/* keep the overview's point of interest on the covered stretch, moving the camera with it */
+function clampView() {
+  if (WHOLE_CITY || !CORR.s1) return;
+  const t = controls.target, p = line.project(t.x, -t.z);
+  const s = Math.max(CORR.s0, Math.min(CORR.s1, p.s)), d = Math.max(-CORR.move, Math.min(CORR.move, p.d));
+  if (s === p.s && d === p.d) return;
+  const want = line.world(s, d, t.y), shift = want.clone().sub(t);
+  t.add(shift); camera.position.add(shift);
 }
 
 /* flat strips must face UP: lit from above and not culled. Flip the winding if the first triangle faces down, and
@@ -915,6 +953,7 @@ async function main() {
   camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.3, 8000);
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
+  if (!WHOLE_CITY) { controls.maxDistance = 320; controls.minDistance = 6; }
   setTheme(PARAMS.get("theme") === "day");
   if (DATA.startsWith("/api/") && window.AuthGate) {     // on the website: the data is for signed-in staff only
     const me = await window.AuthGate.ready;
@@ -931,15 +970,17 @@ async function main() {
     $("#loading").textContent = `Could not load the corridor (${e.message}).`; return;
   }
   duration = sceneData.duration || duration;
+  corridorOnly(sceneData);
   world = buildWorld(sceneData);
   try { vehicles = prepVehicles((await getJSON("vehicles.json")).vehicles); } catch (e) { toast(`No vehicles: ${e.message}`); }
   makeBeacons(Math.max(1, vehicles.length));
   try { stats = await getJSON("stats.json"); } catch (e) { stats = null; }
   setupTimeline(); setupVideos(); renderStats(); setupMinimap();
-  // start: the first moment all three cameras record, looking down on Shewra
+  // start: the first moment all three cameras record, looking down on Shewra (or on ?focus=<camera>: the landing
+  // map opens the 3D at the camera that was tapped)
   const first3 = vehicles.find((v) => v.seen.length === 3);
   T = +(PARAMS.get("t") || (first3 ? first3.t0 : 140));
-  const mid = sceneData.cameras.find((c) => c.id === "shewra") || sceneData.cameras[0];
+  const mid = sceneData.cameras.find((c) => c.id === (PARAMS.get("focus") || "shewra")) || sceneData.cameras[0];
   const c0 = line.world(mid.s + 30, 0, 0);
   camera.position.copy(line.world(mid.s - 110, -18, 42)); controls.target.copy(c0); controls.update();
   $$(".modes button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.mode === "follow" && !selected) { nextMatched(); return; } setMode(b.dataset.mode); }));
@@ -975,7 +1016,7 @@ async function main() {
     if (playing) { T += dt * speed; if (T >= duration) { T = duration; setPlaying(false); } }
     countNow = placeVehicles(T); updateRoadPhotos(T);
     if (selected) { const st = nowStates.get(selected); ring.visible = !!st; if (st) ring.position.copy(line.world(st.s + selected.len / 2, st.d, 0.08)); }
-    if (mode === "follow") followCam(); else if (mode === "camera") { /* fixed */ } else controls.update();
+    if (mode === "follow") followCam(); else if (mode === "camera") { /* fixed */ } else { controls.update(); clampView(); }
     if (GOOGLE.on && GOOGLE.tiles) {
       camera.updateMatrixWorld(); GOOGLE.tiles.update();
       if ((GOOGLE.tick = (GOOGLE.tick || 0) + dt) > 1.5) { GOOGLE.tick = 0; alignGround(); updateGoogleCredits(); }
@@ -1106,7 +1147,7 @@ function setTheme(day) {
   const g = typeof GOOGLE !== "undefined" && GOOGLE.on;
   scene.background = new THREE.Color(g ? 0x9fb7cc : day ? 0xb9c7d3 : 0x0b1016);
   for (const p of roadPhotos) p.mesh.material.color.setScalar(day || g ? 1 : 0.5);     // the photos are daylight
-  scene.fog = g ? null : new THREE.Fog(day ? 0xb9c7d3 : 0x0b1016, 250, 1400);
+  scene.fog = g ? null : new THREE.Fog(day ? 0xb9c7d3 : 0x0b1016, WHOLE_CITY ? 250 : 200, WHOLE_CITY ? 1400 : 900);
   scene.children.filter((o) => o.isLight).forEach((l) => scene.remove(l));
   scene.add(new THREE.HemisphereLight(day ? 0xffffff : 0xa9bedc, day ? 0x6b6457 : 0x262c35, day ? 2.4 : 2.0));
   const sun = new THREE.DirectionalLight(day ? 0xfff4e0 : 0xc6d4ff, day ? 2.2 : 1.3); sun.position.set(-300, 500, 200); scene.add(sun);

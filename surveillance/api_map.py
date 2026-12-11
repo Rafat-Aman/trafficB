@@ -101,6 +101,42 @@ def browser_key(store, env=None) -> Optional[str]:
     return get_key(store, "browser_key", env)[0]
 
 
+LANDING_CAP_ENV = "LANDING_GOOGLE_MAP_LOADS"
+LANDING_CAP_DEFAULT = 1000      # Google map loads per calendar month the landing page may use; then it shows OSM
+
+
+def landing_cap(env=None) -> int:
+    env = os.environ if env is None else env
+    try:
+        return max(0, int((env.get(LANDING_CAP_ENV) or "").strip() or LANDING_CAP_DEFAULT))
+    except ValueError:
+        return LANDING_CAP_DEFAULT
+
+
+def count_landing_load(store, cap: int, now: Optional[datetime] = None) -> Optional[int]:
+    """Count one Google map load of the public landing page for this calendar month (UTC) and return the new count,
+    or None (count unchanged) when the month already reached `cap`: the page then uses OpenStreetMap, so a burst of
+    visits, or someone reloading in a loop, can never run past the free amount."""
+    month = (now or datetime.utcnow()).strftime("%Y-%m")
+    k = f"landing_google_loads:{month}"
+    with store.lock:
+        row = store.db.execute("SELECT value FROM map_settings WHERE key=?", (k,)).fetchone()
+        n = int(row[0]) if row else 0
+        if n >= cap:
+            return None
+        store.db.execute("INSERT INTO map_settings(key, value, updated_at, updated_by) VALUES(?,?,?,?) "
+                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                         (k, str(n + 1), time.time(), "landing"))
+        store.db.commit()
+    return n + 1
+
+
+def landing_loads(store, now: Optional[datetime] = None) -> int:
+    month = (now or datetime.utcnow()).strftime("%Y-%m")
+    rows = store.q("SELECT value FROM map_settings WHERE key=?", (f"landing_google_loads:{month}",))
+    return int(rows[0]["value"]) if rows else 0
+
+
 def _hint(key: Optional[str]) -> Optional[str]:
     return None if not key else (f"set, ends …{key[-4:]}" if len(key) >= 12 else "set")
 
@@ -323,6 +359,15 @@ def make_router(store, current_user, require, controller: str = "controller", ad
         return {"asked": topo_mod.display_id(gid), "global_id": now_gid, "display_id": topo_mod.display_id(now_gid),
                 "merged": now_gid != gid, "merged_from": [topo_mod.display_id(g) for g in topo_mod.merged_from(store, now_gid)],
                 "sightings": len(store.tracklets(global_id=now_gid))}
+
+    # ---- the public landing map: Google while this month's map loads stay under the free amount, then OpenStreetMap
+    @router.get("/api/landing/map-config")
+    def landing_map_config():
+        key = browser_key(store, env)
+        n = count_landing_load(store, landing_cap(env)) if key else None
+        google = n is not None
+        return {"provider": "google" if google else "osm", "google_browser_key": key if google else None,
+                "osm": OSM_TILES, "centre": list(DHAKA_CENTRE), "zoom": 13}
 
     # ---- provider config
     @router.get("/api/map/config")
