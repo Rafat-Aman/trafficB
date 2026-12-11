@@ -70,9 +70,16 @@
   }
 
   function leafletMap(box, cfg) {
-    const map = L.map(box, { zoomControl: false, attributionControl: true, scrollWheelZoom: false }).setView(cfg.centre, cfg.zoom);
+    // Google-Maps-like handling: the wheel zooms in small smooth steps around the pointer, drag pans, pinch and
+    // double-click zoom. Overlays go on one canvas (cheaper than SVG paths while zooming), and the greying is one
+    // filter on the whole tile layer rather than one per tile.
+    const map = L.map(box, { zoomControl: false, attributionControl: true, preferCanvas: true, scrollWheelZoom: true,
+                             zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 120, wheelDebounceTime: 20,
+                             inertia: true, maxZoom: 19, minZoom: 11 }).setView(cfg.centre, cfg.zoom);
     L.control.zoom({ position: "topright" }).addTo(map);
-    L.tileLayer(cfg.osm.url, { maxZoom: cfg.osm.max_zoom, attribution: cfg.osm.attribution, className: "landing-tiles" }).addTo(map);
+    map.getPane("tilePane").classList.add("landing-tiles");
+    L.tileLayer(cfg.osm.url, { maxZoom: cfg.osm.max_zoom, attribution: cfg.osm.attribution, keepBuffer: 4,
+                               updateWhenZooming: false }).addTo(map);
     return {
       kind: "osm",
       mask(ring) { L.polygon([WORLD, ring], { stroke: false, fillColor: "#6b7280", fillOpacity: 0.38, interactive: false }).addTo(map); },
@@ -95,7 +102,7 @@
     const g = google.maps;
     const map = new g.Map(box, {
       center: { lat: cfg.centre[0], lng: cfg.centre[1] }, zoom: cfg.zoom, clickableIcons: false, streetViewControl: false,
-      mapTypeControl: false, fullscreenControl: false, gestureHandling: "cooperative",
+      mapTypeControl: false, fullscreenControl: false, gestureHandling: "greedy", isFractionalZoomEnabled: true,
       styles: [{ stylers: [{ saturation: -100 }, { lightness: 8 }] }, { featureType: "poi", stylers: [{ visibility: "off" }] }] });
     const ll = (p) => ({ lat: p[0], lng: p[1] });
     return {

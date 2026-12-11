@@ -190,7 +190,9 @@ body[data-page="dashboard"] .feed-item { background: var(--surface-1); }
 .landing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); gap: 0; margin-bottom: 22px;
            border-radius: 18px; overflow: hidden; background: var(--surface-2); min-height: 420px; height: min(62vh, 620px); }
 .landing-map { position: relative; min-height: 320px; background: var(--surface-3); }
-.landing-map .landing-tiles { filter: grayscale(1) contrast(0.92) brightness(1.04); }
+.landing-map .landing-tiles { filter: grayscale(1) contrast(0.92) brightness(1.04); will-change: transform; }
+.landing-map .leaflet-container, .landing-map.leaflet-container { cursor: grab; }
+.landing-map.leaflet-dragging { cursor: grabbing; }
 .landing-card { display: flex; flex-direction: column; gap: 10px; padding: 18px; overflow: auto; background: var(--surface-1); }
 .landing-card p { margin: 0; }
 .landing-kicker { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
@@ -207,13 +209,14 @@ body[data-page="dashboard"] .feed-item { background: var(--surface-1); }
 .landing-feed video { width: 100%; max-height: 260px; display: block; background: #000; }
 .landing-feed:not(:has(video)) { background: var(--surface-2); padding: 12px; }
 .landing-pin-wrap { background: none; border: 0; }
-.landing-pin { display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--pin); border: 3px solid #fff;
-               box-shadow: 0 0 0 6px color-mix(in srgb, var(--pin) 30%, transparent), 0 2px 6px rgba(0,0,0,.35); }
-.landing-pin-wrap.sel .landing-pin { transform: scale(1.25); box-shadow: 0 0 0 10px color-mix(in srgb, var(--pin) 35%, transparent), 0 2px 8px rgba(0,0,0,.4); }
+.landing-pin { position: relative; display: block; width: 22px; height: 22px; border-radius: 50%; background: var(--pin);
+               border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); transition: transform .15s; }
+.landing-pin::after { content: ""; position: absolute; inset: -9px; z-index: -1; border-radius: 50%; background: var(--pin); opacity: .25; pointer-events: none; }
+.landing-pin-wrap.sel .landing-pin { transform: scale(1.25); }
 @media (prefers-reduced-motion: no-preference) {
-  .landing-pin { animation: landing-pulse 2.4s ease-out infinite; }
-  @keyframes landing-pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--pin) 55%, transparent), 0 2px 6px rgba(0,0,0,.35); }
-                             100% { box-shadow: 0 0 0 16px color-mix(in srgb, var(--pin) 0%, transparent), 0 2px 6px rgba(0,0,0,.35); } }
+  /* the ring grows and fades: transform and opacity only, so the browser animates it without repainting the map */
+  .landing-pin::after { animation: landing-pulse 2.4s ease-out infinite; will-change: transform, opacity; }
+  @keyframes landing-pulse { 0% { transform: scale(.6); opacity: .5; } 100% { transform: scale(1.6); opacity: 0; } }
 }
 @media (max-width: 900px) {
   .landing { grid-template-columns: 1fr; height: auto; }
