@@ -84,7 +84,27 @@
       <div class="head" id="head"></div>
     </div>
     <button id="next-matched" title="Jump to and follow a vehicle that all three cameras saw">Next 3-camera vehicle</button>
+    <button id="btn-keys" class="keys-btn" title="Mouse and keyboard (?)" aria-label="Mouse and keyboard shortcuts">?</button>
   </footer>
+
+  <aside class="panel keys-help hidden" id="keys-help" aria-label="Mouse and keyboard">
+    <h2>Moving around <span class="dim">(as on Google Maps)</span></h2>
+    <dl>
+      <dt>Drag</dt><dd>Pan over the road</dd>
+      <dt>Ctrl + drag, or right-drag</dt><dd>Turn and tilt</dd>
+      <dt>Scroll</dt><dd>Zoom in and out where the pointer is</dd>
+      <dt>Double-click</dt><dd>Zoom in on that spot</dd>
+      <dt>&larr; &uarr; &rarr; &darr;</dt><dd>Pan</dd>
+      <dt>Shift + &larr; &rarr;</dt><dd>Turn</dd>
+      <dt>Shift + &uarr; &darr;</dt><dd>Tilt</dd>
+      <dt>+ &nbsp; &minus;</dt><dd>Zoom in, zoom out</dd>
+      <dt>Page Up / Down, Home / End</dt><dd>Pan further</dd>
+      <dt>N &nbsp; U</dt><dd>Face north, look straight down</dd>
+      <dt>Space</dt><dd>Play or pause</dd>
+      <dt>Map (bottom right)</dt><dd>Scroll to zoom, drag to pan; drag the pin or click to move the 3D view there</dd>
+    </dl>
+    <p class="dim">Touch: one finger pans, two fingers zoom and turn. Press ? to close.</p>
+  </aside>
 
   <div class="gattrib hidden" id="gattrib"><img alt="Google" src="https://maps.gstatic.com/mapfiles/api-3/images/google_white5_hdpi.png" height="18"><span id="gattrib-text">Google Maps</span></div>
   <div class="attrib">Map data &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors &middot; vehicles from the three footbridge videos</div>

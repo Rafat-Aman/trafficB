@@ -945,6 +945,7 @@ async function main() {
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true; controls.maxPolarAngle = Math.PI * 0.49;
   if (!WHOLE_CITY) { controls.maxDistance = 320; controls.minDistance = 6; }
+  setupControls();
   setTheme(PARAMS.get("theme") === "day");
   if (DATA.startsWith("/api/") && window.AuthGate) {     // on the website: the data is for signed-in staff only
     const me = await window.AuthGate.ready;
@@ -982,8 +983,11 @@ async function main() {
   $("#btn-google").addEventListener("click", () => setGoogle(!GOOGLE.on));
   $("#next-matched").addEventListener("click", nextMatched);
   $("#hud-close").addEventListener("click", () => select(null));
+  $("#btn-keys").addEventListener("click", () => toggleKeysHelp());
+  if (PARAMS.has("debug")) window.__corr = { controls, camera, line, get mode() { return mode; } };   // for automated checks
   const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
   renderer.domElement.addEventListener("click", (e) => {
+    if (dragged(e)) return;                       // the end of a pan or a turn, not a click on a vehicle
     ndc.set(e.clientX / window.innerWidth * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
     ray.setFromCamera(ndc, camera);
     const hits = ray.intersectObjects(vehicles.filter((v) => v.mesh.visible).map((v) => v.mesh), false);
@@ -1028,9 +1032,202 @@ async function main() {
   }
   requestAnimationFrame(loop);
 }
+
+/* ------------------------------------------------------------------ Google-Maps-style handling of the 3D view
+   Mouse: drag pans over the ground, Ctrl/Shift/Cmd-drag or right-drag turns and tilts, the wheel zooms toward the
+   pointer, double-click zooms in on that spot. Touch: one finger pans, two fingers zoom and turn.
+   Keys: arrows pan, Shift+arrows turn (left/right) and tilt (up/down), + and - zoom, Page Up/Down and Home/End pan
+   further, N faces north and U looks straight down (Google Earth's), ? lists them. Space still plays and pauses.
+   Any of these while following a vehicle or looking through a camera continues from that view in Overview. */
+const down = { x: 0, y: 0 };
+const dragged = (e) => Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
+function groundAt(nx, ny) {                       // where the screen point (normalised -1..1) meets the road plane
+  const r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(nx, ny), camera);
+  const t = -r.ray.origin.y / r.ray.direction.y;
+  if (t > 0 && t < 1500) return r.ray.at(t, new THREE.Vector3());
+  const d = new THREE.Vector3(); camera.getWorldDirection(d); d.y = 0; d.normalize();
+  return camera.position.clone().addScaledVector(d, 60).setY(0);
+}
+function toOverviewHere() {                       // keep the current picture, orbit around what is in its middle
+  if (mode === "overview") return;
+  const pos = camera.position.clone(), g = groundAt(0, 0);
+  setMode("overview");
+  camera.position.copy(pos); controls.target.copy(g); camera.lookAt(g); controls.update();
+}
+function setupControls() {
+  controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+  controls.screenSpacePanning = false;            // a drag slides over the ground, as on a map
+  controls.zoomToCursor = true;
+  controls.zoomSpeed = 1.1; controls.rotateSpeed = 0.6;
+  const el = renderer.domElement;
+  // capture phase: runs before OrbitControls' own listener, so a drag or wheel in Follow / Camera starts at once
+  el.addEventListener("pointerdown", (e) => {
+    down.x = e.clientX; down.y = e.clientY;
+    if (mode === "overview") return;
+    const r = el.getBoundingClientRect(), n = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster(); ray.setFromCamera(n, camera);
+    if (ray.intersectObjects(vehicles.filter((v) => v.mesh.visible).map((v) => v.mesh), false).length) return;   // a click on a vehicle
+    toOverviewHere();
+  }, { capture: true });
+  el.addEventListener("wheel", () => toOverviewHere(), { capture: true, passive: true });
+  el.addEventListener("dblclick", (e) => {
+    toOverviewHere();
+    controls._updateZoomParameters(e.clientX, e.clientY);
+    controls._dollyIn(0.5); controls.update();
+  });
+  window.addEventListener("keydown", onNavKey);
+}
+const NAV_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "+", "=", "-", "_", "PageUp", "PageDown", "Home", "End", "n", "N", "u", "U"]);
+function onNavKey(e) {
+  if (e.target.closest && e.target.closest("input, select, textarea, [contenteditable]")) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;                 // the browser's own shortcuts (Ctrl + / - zoom the page)
+  if (e.key === "?") { e.preventDefault(); toggleKeysHelp(); return; }
+  if (e.key === "Escape") { toggleKeysHelp(false); return; }
+  if (e.target.closest && e.target.closest("#track, #minimap")) return;   // the timeline and the map have their own keys
+  if (!NAV_KEYS.has(e.key)) return;
+  e.preventDefault();
+  toOverviewHere();
+  const el = renderer.domElement, H = el.clientHeight, W = el.clientWidth, r = el.getBoundingClientRect();
+  const step = 45, turn = 0.07;
+  switch (e.key) {
+    case "ArrowUp": if (e.shiftKey) controls._rotateUp(turn); else controls._pan(0, step); break;
+    case "ArrowDown": if (e.shiftKey) controls._rotateUp(-turn); else controls._pan(0, -step); break;
+    case "ArrowLeft": if (e.shiftKey) controls._rotateLeft(turn); else controls._pan(step, 0); break;
+    case "ArrowRight": if (e.shiftKey) controls._rotateLeft(-turn); else controls._pan(-step, 0); break;
+    case "PageUp": controls._pan(0, 0.75 * H); break;
+    case "PageDown": controls._pan(0, -0.75 * H); break;
+    case "Home": controls._pan(0.75 * W, 0); break;
+    case "End": controls._pan(-0.75 * W, 0); break;
+    case "+": case "=": controls._updateZoomParameters(r.left + W / 2, r.top + H / 2); controls._dollyIn(0.8); break;
+    case "-": case "_": controls._updateZoomParameters(r.left + W / 2, r.top + H / 2); controls._dollyOut(0.8); break;
+    case "n": case "N": {                          // north up: the camera moves to the south of what it looks at
+      const off = camera.position.clone().sub(controls.target), h = Math.hypot(off.x, off.z);
+      camera.position.set(controls.target.x, controls.target.y + off.y, controls.target.z + h); break;
+    }
+    case "u": case "U": {                          // straight down (as far as the tilt limit allows)
+      const dist = camera.position.distanceTo(controls.target), a = new THREE.Vector3(camera.position.x - controls.target.x, 0, camera.position.z - controls.target.z).normalize();
+      camera.position.copy(controls.target).addScaledVector(a, dist * 0.02).add(new THREE.Vector3(0, dist, 0)); break;
+    }
+  }
+  controls.update();
+}
+function toggleKeysHelp(show) {
+  const box = $("#keys-help"); if (!box) return;
+  box.classList.toggle("hidden", show === undefined ? !box.classList.contains("hidden") : !show);
+}
+
+/* ------------------------------------------------------------------ minimap: the real map, zoomable, with a pin
+   OpenStreetMap under the stretch, the band the 3D view may move in, the cameras and what they see, the vehicles,
+   and a pin for where the 3D view is looking (with a cone for which way). Drag the pin, or click the map, to move the
+   3D view there; zoom and pan the map like any web map. Falls back to the drawn minimap when Leaflet cannot load. */
+const R_EARTH = 6371008.8;                         // surveillance/corridor/osm.py, same projection
+const KM = () => Math.PI / 180 * R_EARTH;
+function toLatLon(x, y) { const o = sceneData.origin; return [o.lat + y / KM(), o.lon + x / (KM() * Math.cos(o.lat * Math.PI / 180))]; }
+function toXY(lat, lon) { const o = sceneData.origin; return [(lon - o.lon) * KM() * Math.cos(o.lat * Math.PI / 180), (lat - o.lat) * KM()]; }
+const LM = { map: null, pin: null, cone: null, dots: new Map(), userAt: 0, dragging: false, box: null };
+let leafletReady = null;
+function loadLeaflet() {
+  if (window.L) return Promise.resolve();
+  const tag = (name, attrs) => new Promise((resolve, reject) => {
+    const n = document.createElement(name); Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v));
+    n.onload = resolve; n.onerror = () => reject(new Error("Leaflet did not load")); document.head.append(n);
+  });
+  leafletReady = leafletReady || Promise.all([
+    tag("link", { rel: "stylesheet", href: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css", integrity: "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=", crossorigin: "anonymous" }),
+    tag("script", { src: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js", integrity: "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=", crossorigin: "anonymous" }),
+  ]);
+  return leafletReady;
+}
+const hexCol = (n) => "#" + n.toString(16).padStart(6, "0");
+async function setupMinimap() {
+  if (PARAMS.has("clean") || PARAMS.has("render")) return;
+  const box = document.createElement("div"); box.id = "minimap";
+  box.setAttribute("role", "application"); box.setAttribute("aria-label", "Map of the stretch: drag the pin or click to move the 3D view; scroll to zoom");
+  document.body.append(box); LM.box = box;
+  try { await loadLeaflet(); } catch (e) { box.remove(); setupCanvasMinimap(); return; }
+  const map = L.map(box, { zoomControl: false, attributionControl: false, preferCanvas: true, zoomSnap: 0.25, zoomDelta: 0.5,
+                           wheelPxPerZoomLevel: 120, minZoom: 13, maxZoom: 19, inertia: true });
+  LM.map = map;
+  L.control.zoom({ position: "topright" }).addTo(map);
+  map.getPane("tilePane").classList.add("mm-tiles");
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, keepBuffer: 3 }).addTo(map);
+  const ll = (s, d) => toLatLon(...line.xy(s, d));
+  // where the 3D view may go (WHOLE_CITY: no limit drawn)
+  if (CORR.s1) {
+    const left = [], right = [];
+    for (let s = CORR.s0; s <= CORR.s1; s += 10) { left.push(ll(s, -CORR.move)); right.push(ll(s, CORR.move)); }
+    L.polygon(left.concat(right.reverse()), { color: "#3e8cff", weight: 1, dashArray: "4 5", fillOpacity: 0.05, interactive: false }).addTo(map);
+  }
+  const road = []; for (let s = S0; s <= S1; s += 10) road.push(ll(s, 0));
+  L.polyline(road, { color: "#3e8cff", weight: 3, opacity: 0.35, interactive: false }).addTo(map);
+  for (const c of sceneData.cameras) {
+    const fp = (c.recordings.find((r) => r.footprint && r.footprint.length > 2) || {}).footprint;
+    if (fp) L.polygon(fp.map(([s, d]) => ll(s, d)), { color: hexCol(CAM_COLOUR[c.id]), weight: 1, fillOpacity: 0.3, interactive: false }).addTo(map);
+    const pose = (c.recordings.find((r) => r.pose) || {}).pose || { d: 0 };
+    L.circleMarker(ll(c.s, pose.d), { radius: 5, color: "#fff", weight: 2, fillColor: hexCol(CAM_COLOUR[c.id]), fillOpacity: 1 })
+      .bindTooltip(CAM_NAME[c.id], { permanent: true, direction: "right", className: "mm-label", offset: [6, 0] }).addTo(map);
+  }
+  LM.cone = L.polygon([[0, 0]], { color: "#3e8cff", weight: 0, fillOpacity: 0.16, interactive: false }).addTo(map);
+  const pinIcon = L.divIcon({ className: "mm-pin", iconSize: [26, 36], iconAnchor: [13, 34],
+    html: '<svg viewBox="0 0 26 36" width="26" height="36" aria-hidden="true"><path d="M13 35C13 35 2 21.5 2 13a11 11 0 0 1 22 0c0 8.5-11 22-11 22z" fill="#3e8cff" stroke="#fff" stroke-width="2"/><circle cx="13" cy="13" r="4.2" fill="#fff"/></svg>' });
+  LM.pin = L.marker(ll((S0 + S1) / 2, 0), { draggable: true, icon: pinIcon, keyboard: true, zIndexOffset: 1000,
+                                             title: "Where the 3D view looks: drag to move it", autoPan: true }).addTo(map);
+  LM.pin.on("dragstart", () => { LM.dragging = true; });
+  LM.pin.on("drag", (e) => lookAtLatLng(e.latlng));
+  LM.pin.on("dragend", () => { LM.dragging = false; drawMapMinimap(); });
+  map.on("click", (e) => { lookAtLatLng(e.latlng); drawMapMinimap(); });
+  for (const ev of ["pointerdown", "wheel", "touchstart"]) box.addEventListener(ev, () => { LM.userAt = performance.now(); }, { passive: true });
+  // a button to make the map bigger or smaller
+  const Big = L.Control.extend({ options: { position: "topleft" }, onAdd() {
+    const b = L.DomUtil.create("button", "mm-size"); b.type = "button"; b.title = "Bigger map"; b.setAttribute("aria-label", "Bigger map"); b.textContent = "⤢";
+    L.DomEvent.disableClickPropagation(b);
+    b.onclick = () => { const big = box.classList.toggle("big"); b.title = big ? "Smaller map" : "Bigger map"; b.setAttribute("aria-label", b.title); setTimeout(() => map.invalidateSize(), 220); };
+    return b; } });
+  new Big().addTo(map);
+  map.fitBounds(L.latLngBounds(road), { padding: [12, 12] });
+  drawMapMinimap();
+}
+function lookAtLatLng(latlng) {
+  const [x, y] = toXY(latlng.lat, latlng.lng);
+  toOverviewHere();
+  const off = camera.position.clone().sub(controls.target);
+  controls.target.set(x, 0, -y); camera.position.copy(controls.target).add(off);
+  clampView(); controls.update();
+}
+function drawMapMinimap() {
+  const map = LM.map; if (!map) return;
+  // the pin: what the view looks at (overview), the followed vehicle, or the camera's own spot
+  let tgt = controls.target;
+  if (mode === "follow" && selected && nowStates.get(selected)) { const st = nowStates.get(selected); tgt = line.world(st.s, st.d, 0); }
+  else if (mode === "camera") tgt = groundAt(0, 0);
+  const pinLL = toLatLon(tgt.x, -tgt.z);
+  if (!LM.dragging) LM.pin.setLatLng(pinLL);
+  // the cone: from the camera's spot on the ground, the way it faces, as wide as the picture
+  const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  const yaw = Math.atan2(dir.x, -dir.z), half = Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect);
+  const len = Math.max(40, Math.min(450, camera.position.distanceTo(tgt) * 1.5));
+  const ax = camera.position.x, ay = -camera.position.z, pts = [toLatLon(ax, ay)];
+  for (let k = -6; k <= 6; k++) { const a = yaw + half * k / 6; pts.push(toLatLon(ax + Math.sin(a) * len, ay + Math.cos(a) * len)); }
+  LM.cone.setLatLngs(pts);
+  // vehicles
+  const seen = new Set();
+  for (const [v, st] of nowStates) {
+    seen.add(v);
+    const p = toLatLon(...line.xy(st.s, st.d));
+    const col = v === selected ? "#3e8cff" : st.seg.kind === "estimated" ? "#d6b36e" : "#3fb985";
+    let m = LM.dots.get(v);
+    if (!m) { m = L.circleMarker(p, { radius: 3, weight: 0, fillOpacity: 0.95, interactive: false }).addTo(map); LM.dots.set(v, m); }
+    m.setLatLng(p); m.setStyle({ fillColor: col, radius: v === selected ? 5 : 3 });
+  }
+  for (const [v, m] of LM.dots) if (!seen.has(v)) { m.remove(); LM.dots.delete(v); }
+  // keep the pin in sight, unless the user is looking around the map
+  if (!LM.dragging && performance.now() - LM.userAt > 4000 && !map.getBounds().pad(-0.2).contains(pinLL)) map.panTo(pinLL, { animate: true });
+}
+
 /* ------------------------------------------------------------------ minimap (north up, the stretch fitted in) */
 const MM = { cv: null, ctx: null, box: null, k: 1, dpr: 1, path: [] };
-function setupMinimap() {
+function setupCanvasMinimap() {
   const cv = document.createElement("canvas"); cv.id = "minimap"; cv.title = "The stretch from above: click to look there";
   cv.setAttribute("role", "img"); cv.setAttribute("aria-label", "Map of the stretch with the cameras and vehicles");
   document.body.append(cv);
@@ -1049,7 +1246,8 @@ function setupMinimap() {
     controls.target.set(x, 0, -y); camera.position.copy(controls.target).add(off); controls.update();
   });
 }
-function drawMinimap() {
+function drawMinimap() { if (LM.map) drawMapMinimap(); else drawCanvasMinimap(); }
+function drawCanvasMinimap() {
   if (!MM.ctx) return;
   const g = MM.ctx, W = MM.cv.width, H = MM.cv.height, P = (x, y) => [(x - MM.box.x0) * MM.k, (MM.box.y1 - y) * MM.k];
   g.clearRect(0, 0, W, H);
