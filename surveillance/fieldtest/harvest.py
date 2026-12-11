@@ -39,6 +39,7 @@ import importlib.util
 import itertools
 import json
 import math
+import os
 import time
 import traceback
 from pathlib import Path
@@ -103,7 +104,8 @@ def make_detector(model, imgsz, tracker, reid, device, fps, log=print):
             # Detector passes half=True on CUDA; Ultralytics 8.4 turns that into quantize=16 and warns on EVERY call.
             if self.kw.pop("half", None) and "quantize" in DEFAULT_CFG_DICT:
                 self.kw["quantize"] = 16
-            elif "half" not in self.kw and "quantize" not in self.kw and self.device not in ("cpu", "mps", "ane"):
+            elif ("half" not in self.kw and "quantize" not in self.kw and self.device not in ("cpu", "mps", "ane")
+                  and os.environ.get("DETECTOR_FP32") != "1"):    # GTX 16-series: see surveillance/detector.py
                 self.kw["half"] = True          # an older Ultralytics: the original flag
 
         id_offset = max_id = resets = fail_streak = 0

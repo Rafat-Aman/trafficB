@@ -35,6 +35,7 @@ from violations.zones import (AREA_TYPES, DEFAULT_SPEED_LIMITS, DIRECTIONS, ROAD
 
 from . import access_policy
 from . import api_map
+from . import api_corridor
 from . import api_optimize
 from . import api_payments
 from . import api_query
@@ -1972,6 +1973,9 @@ app.include_router(api_optimize.make_router(
     store, current_user, require, CONTROLLER, ADMIN,
     snapshots_fn=lambda: api_optimize.snapshots_from_workers(manager.workers),
     status_fn=manager.status))
+# Corridor 3D: three footbridge cameras rebuilt as one road with every vehicle re-identified across them (built on the
+# team laptop by tools/corridor.py, copied to <data>/corridor/view/; staff-only data, docs/CORRIDOR.md)
+app.include_router(api_corridor.make_router(current_user, require, CONTROLLER, ADMIN, data_dir=DATA))
 # Query panel: persistent segment index (built from stored analytics, never re-detects), Stage A grounding,
 # Stage B descriptive answers from the index or VLM reasoning over a few retrieved segments' frames.
 app.include_router(api_query.make_router(store, current_user, require, CONTROLLER, ADMIN, data_dir=DATA,

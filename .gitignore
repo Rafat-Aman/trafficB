@@ -48,6 +48,7 @@ speeds.csv
 models/vlm/*.gguf
 models/vlm/*.sha256ok
 vendor/
+!web/vendor/
 
 # Vehicle re-identification weights (~94 MB, trained in research/cityflow/): copy the notebook's reid_*.pth here
 models/reid/*.pth
@@ -98,3 +99,16 @@ Dataset02/labels/*
 /*.zip
 # The Kaggle run's output zip (holds a v5 checkpoint; unpacked into Dataset02/ocr_v5_out/, which is ignored too)
 training/ocr_v5/*.zip
+
+# Google Maps Platform key (dropped in the repo root 2026-12-11)
+mapAPI
+
+# 2026-12-11 three-camera corridor footage (Kuril -> Shewra -> Kurmitola, ~54 GB): videos and copies stay out of git.
+# Only the small time-sync tables Codex wrote may be committed (frames.csv is 11 MB and re-creatable, so it stays out).
+dataset11december/*
+!dataset11december/time_matched/
+dataset11december/time_matched/*
+!dataset11december/time_matched/README.md
+!dataset11december/time_matched/clock_anchors.csv
+!dataset11december/time_matched/timeline.csv
+!dataset11december/time_matched/matched_windows.csv

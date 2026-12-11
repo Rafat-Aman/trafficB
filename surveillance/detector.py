@@ -9,6 +9,7 @@ On an x86 CPU server `backend="onnx"` exports the checkpoint once to ONNX (model
 CPU/CUDA until docs/CAPACITY.md shows the ONNX boxes agree with PyTorch's and it is faster.
 """
 
+import os
 import platform
 import sys
 from pathlib import Path
@@ -97,7 +98,9 @@ class Detector:
         if self.backend == "pytorch":
             self.device = pick_device(device)
             self.kw["device"] = self.device
-            if self.device not in ("cpu", "mps"):
+            # DETECTOR_FP32=1 keeps full precision on a CUDA card. Needed on GTX 16-series (the team laptop's GTX
+            # 1650): half precision there returns NO boxes at all and is 4x slower (measured 2026-12-11).
+            if self.device not in ("cpu", "mps") and os.environ.get("DETECTOR_FP32") != "1":
                 self.kw["half"] = True
         elif self.backend == "onnx":
             self.device = "cpu"      # ONNX Runtime CPU provider

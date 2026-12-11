@@ -317,3 +317,19 @@ WP6 → WP7 → WP2 (needs engine + vlm from WP6) → WP1 (store + worker + serv
   (large evidence, 3-item checklist, sticky Confirm/Reject on phones), phone menu drawer, Undo toast for
   Confirm/Reject, and "AI check" instead of "Qwen" for staff. Backend wording done (system reviewer is now
   "AI check (<model>)"; older rows keep "Qwen reviewer"); UI built by the subagent in `web/`.
+- 2026-12-11 — **Corridor 3D + cross-camera re-ID** (new; team request): three hand-held footbridge videos of New
+  Airport Road (Kuril → Shewra → Kurmitola, `dataset11december/`, time-matched by the team with Codex) rebuilt as one
+  3D road where each vehicle keeps one id across the cameras, Tesla-display style. Team decisions: re-ID across all
+  three; outputs laptop page + trafficbd.me page + MP4; unobserved stretches shown as "estimated"; extras accuracy
+  check, real synced videos, journey times/speeds; opposite carriageway declined. Built: `surveillance/corridor/`
+  (stabilisation of hand-held video, lane-paint camera calibration with the lens focal length, harvest consumer,
+  ReID embedding stage, paths + duplicate/fragment joining, matching with plate-fitted costs, export, accuracy),
+  `tools/corridor.py` (refs, calib-*, harvest, embed, build, eval, compare, render, serve), `tools/corridor_local.sh`
+  (laptop GTX 1650 run; `DETECTOR_FP32=1` because half precision returns no boxes on that card),
+  `tools/pod_corridor.sh` (Runpod fallback), `web/corridor.*` (three.js; Overview/Follow/Camera views, synced videos,
+  stats, minimap, optional streamed Google 3D view), `surveillance/api_corridor.py` (`/corridor`, staff-only
+  `/api/corridor/*`, menu "Corridor 3D"), `deploy/push_corridor.sh` (and `deploy/push.sh` now excludes the 54 GB
+  dataset and the `mapAPI` key). Calibration validated: Shewra and Kurmitola measure the same 6.07/6.06 m dash period
+  independently; the 3D camera view lands on the real frames. Tests: `tests/test_corridor.py` (14) + public shell.
+  **Docs and open items: `docs/CORRIDOR.md`.** Pending: full GPU run, accuracy numbers, Kurmitola footbridge
+  confirmation, Google billing/Map Tiles API for the Google 3D view, deploy go-ahead.
