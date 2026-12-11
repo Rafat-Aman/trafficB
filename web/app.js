@@ -61,6 +61,14 @@
     pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.5-6-11a6 6 0 0112 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg>',
     expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
     brain: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4a3 3 0 00-3 3 3 3 0 00-1 5.8V15a3 3 0 003 3 2 2 0 004 0V6a2 2 0 00-3-2z"/><path d="M15 4a3 3 0 013 3 3 3 0 011 5.8V15a3 3 0 01-3 3 2 2 0 01-4 0"/></svg>',
+    alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.3"/></svg>',
+    gauge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.5 17a8.5 8.5 0 1115 0"/><path d="M12 13l4-4"/></svg>',
+    trail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 010 6H9a3 3 0 000 6h6.8"/></svg>',
+    plate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><path d="M6.5 12h3M12 12h5.5"/></svg>',
+    queue: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
+    scale: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M6 21h12M5 7h14M5 7l-3 6a3 3 0 006 0zM19 7l-3 6a3 3 0 006 0z"/></svg>',
+    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>',
   };
   for (const k in ICON) ICON[k] = ICON[k].replace("<svg", '<svg aria-hidden="true" focusable="false"');
   // Short names for the violation types (the full titles come from the server).
@@ -307,6 +315,10 @@
     const el = $("#pending-count");
     el.textContent = state.pending;
     el.classList.toggle("hidden", !state.pending);
+    const bell = $("#bell-count");
+    if (bell) bell.textContent = state.pending ? (state.pending > 99 ? "99+" : state.pending) : "";
+    const b = $("#bell");
+    if (b) b.setAttribute("aria-label", state.pending ? `${state.pending} case${state.pending === 1 ? "" : "s"} waiting for review` : "No cases waiting for review");
   }
 
   // Open disputes waiting for a decision: the badge in the nav, like Review's.
@@ -557,30 +569,129 @@
     AuthGate.prompt($("#locked"), "Sign in as traffic police or staff to see this page. Cases, number plates and evidence are shown only to signed-in staff.");
   }
 
-  // The control room for a visitor: the same page head and the same "Analyse a video" form, with a sign-in prompt
-  // where the figures and alerts would be. Sending the form opens the sign-in popup and then sends it as it was.
+  // Signed out, the control room keeps its shape: the camera panel and the overview, each with a sign-in prompt in
+  // place of the data. Nothing is requested. "Add camera" opens the sign-in popup and then the camera form.
   function pageDashboardVisitor(main) {
     main.innerHTML = `
-      <div class="page-head"><div><h1>Control room</h1><p>Live cameras, recorded videos and violations as they are detected</p></div>
-        <span class="spacer"></span><a class="btn" href="#/review">${ICON.check}Review queue</a>${gpuMode() ? "" : `<button class="btn primary" type="button" id="v-add">${ICON.plus}Add camera</button>`}</div>
-      ${gpuMode() ? '<div id="gpu-root" style="margin-bottom:18px"></div>' : ""}
-      <div id="dash-locked"></div>`;
+      <div class="dash">
+        <section class="place place-locked" aria-label="Camera">
+          <div class="place-head"><div class="cam-pick static"><b>Dhaka cameras</b></div>
+            <div class="place-sub"><span class="pill idle">Signed out</span></div></div>
+          <div class="place-art" aria-hidden="true">${ICON.cam.replace("<svg", '<svg width="44" height="44"')}</div>
+          <p class="muted small place-note">The camera picker, live view and the map of camera positions open after signing in.</p>
+        </section>
+        <div class="dash-main">
+          <div class="dash-bar"><h1 class="dash-h1">Control room</h1><span class="spacer"></span>
+            <a class="btn" href="#/review">${ICON.check}Review queue</a>${gpuMode() ? "" : `<button class="btn primary" type="button" id="v-add">${ICON.plus}Add camera</button>`}</div>
+          ${gpuMode() ? '<div id="gpu-root" class="gpu-root"></div>' : ""}
+          <div id="dash-locked"></div>
+        </div>
+      </div>`;
     AuthGate.prompt($("#dash-locked"), "Sign in to see the cameras, the cases they found, and the statistics.");
     if (gpuMode()) return window.Gpu.render($("#gpu-root"), App);
     $("#v-add").onclick = () => AuthGate.require({ resuming: true }).then(() => go("#/cameras?add=1")).catch(() => { /* cancelled */ });
   }
 
+  // ---- pieces of the overview
+  const LIVE_STATES = ["running", "starting", "reconnecting"];
+  const isLive = (st) => !!st && LIVE_STATES.includes(st.state);
+  const dhakaTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", hour: "2-digit", minute: "2-digit", hour12: false });
+  const dhakaSecs = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Dhaka", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  function statePill(st) {
+    const s = (st && st.state) || "idle";
+    const cls = isLive(st) ? (s === "running" ? "good" : "warn") : s === "error" ? "bad" : "idle";
+    return `<span class="pill ${cls}">${cls === "good" ? '<span class="dot"></span>' : ""}${esc(STATE_LABEL[s] || s)}</span>`;
+  }
+  const SEVERITY = ["low", "medium", "high", "critical"];
+  function severityMeter(v) {
+    const sev = (v.priority && v.priority.severity) || "low";
+    const n = SEVERITY.indexOf(sev) + 1 || 1;
+    return `<span class="sev sev-${esc(sev)}" title="${esc((v.priority && v.priority.reason) || "")}">
+      <span class="sev-bars" aria-hidden="true">${SEVERITY.map((_, i) => `<i${i < n ? ' class="on"' : ""}></i>`).join("")}</span>
+      <span>Severity: ${esc(sev[0].toUpperCase() + sev.slice(1))}</span></span>`;
+  }
+  // One sentence about the case: the AI check's summary when it has one, otherwise the measured facts.
+  function caseSentence(v) {
+    const x = v.vlm;
+    if (x && x.summary && !x.error) return x.summary;
+    if (x && x.police_note && !x.error) return x.police_note;
+    const s = summary(v);
+    return `${v.cls ? v.cls + ": " : ""}${s || v.title}.`;
+  }
+  function caseCard(v) {
+    if (!v) return `<header class="ins-head"><span class="ins-title">${ICON.alert}Latest case</span></header>
+      <div class="ins-empty">No violations yet. The newest one appears here the moment a camera or video detects it.</div>`;
+    const plate = v.plate_status === "read" || v.plate_status === "partial" ? plateChip(v) : `<span class="muted">${v.plate_status === "pending" ? "being read" : "not readable"}</span>`;
+    return `<header class="ins-head"><span class="ins-title">${ICON.alert}Latest case</span><span class="spacer"></span>
+        <span class="muted small">Case ${esc(v.id)}</span></header>
+      <div class="case-title"><h3>${esc(v.title)}</h3>${severityMeter(v)}</div>
+      <div class="case-body">
+        <div class="case-left">
+          ${v.crop || v.snapshot ? `<button type="button" class="case-shot" data-zoom="${esc(media(v.snapshot || v.crop))}" aria-label="Show the full picture"><img src="${media(v.crop || v.snapshot)}" alt="Vehicle in case ${esc(v.id)}" loading="lazy"></button>` : ""}
+          <p class="case-sum">${esc(caseSentence(v))}</p>
+        </div>
+        <dl class="facts">
+          <div><dt>Rule</dt><dd>${vlabel(v.code, v.title)}</dd></div>
+          <div><dt>Vehicle</dt><dd>${esc(v.cls || "–")}</dd></div>
+          <div><dt>Plate</dt><dd>${plate}</dd></div>
+          <div><dt>Camera</dt><dd>${esc(v.camera_name || "–")}</dd></div>
+          ${v.zone ? `<div><dt>Zone</dt><dd>${esc(v.zone)}</dd></div>` : ""}
+          <div><dt>Seen</dt><dd>${esc(when(v))}</dd></div>
+        </dl>
+      </div>
+      <div class="ins-foot"><a class="btn small primary" href="#/review/${v.id}">Open case</a><a class="btn small ghost" href="/notice/${v.id}" target="_blank" rel="noopener">Notice</a></div>`;
+  }
+  // Where a case stands, step by step: camera, plate, AI check, police, citation, payment.
+  function trailRows(v) {
+    const ps = v.plate_status;
+    const plate = ps === "read" ? ["good", "Read"] : ps === "partial" ? ["warn", "Partly read"] : ps === "pending" ? ["warn", "Reading"]
+      : ps === "unreadable" ? ["bad", "Not readable"] : ["idle", "Not tried"];
+    const [aiCls, aiText] = aiLine(v);
+    const ai = v.vlm_status === "pending" ? ["warn", "Checking"] : !v.vlm ? ["idle", "Not run"]
+      : aiCls === "ok" ? ["good", "Likely real"] : aiCls === "bad" ? ["bad", "Doubtful"] : ["warn", "Not sure"];
+    const police = v.status === "confirmed" ? ["good", "Confirmed"] : v.status === "rejected" ? ["bad", "Rejected"] : ["warn", "Waiting"];
+    const cs = v.citation_status;
+    const cite = cs === "paid" || cs === "issued" ? ["good", "Issued"] : cs === "withdrawn" ? ["idle", "Withdrawn"]
+      : isAdvisory(v.code) ? ["idle", "Advisory only"] : v.status === "rejected" ? ["idle", "None"] : ["idle", "Not yet"];
+    const pay = cs === "paid" ? ["good", "Paid"] : cs === "issued" ? ["warn", "Due"] : ["idle", "–"];
+    return [
+      ["Detected by camera", ["good", "Done"], v.camera_name],
+      ["Number plate", plate, ps === "read" || ps === "partial" ? v.plate_text_en || "" : ""],
+      ["AI check", ai, v.vlm && v.vlm_status !== "pending" ? aiText.replace(/^AI check: /, "") : ""],
+      ["Police review", police, v.reviewed_by_name || ""],
+      ["Citation", cite, v.citation_no || ""],
+      ["Fine payment", pay, v.citation_fine_bdt ? `${v.citation_fine_bdt} taka` : ""],
+    ];
+  }
+  function trailCard(v) {
+    if (!v) return `<header class="ins-head"><span class="ins-title">${ICON.trail}Case trail</span></header>
+      <div class="ins-empty">Each case moves from the camera to the AI check, the police and the citation. Its steps show here.</div>`;
+    return `<header class="ins-head"><span class="ins-title">${ICON.trail}Case trail</span><span class="spacer"></span>
+        <span class="muted small">Case ${esc(v.id)}</span></header>
+      <ol class="trail">${trailRows(v).map(([name, [cls, label], note]) => `
+        <li class="${cls}"><span class="trail-name">${esc(name)}${note ? `<small title="${esc(note)}">${esc(note)}</small>` : ""}</span>
+          <span class="pill ${cls}">${esc(label)}</span></li>`).join("")}</ol>`;
+  }
+  function metric(icon, tone, label, valueHtml, sub, href) {
+    const tag = href ? "a" : "div";
+    return `<${tag} class="metric"${href ? ` href="${href}"` : ""}><span class="metric-ic ${tone}">${icon}</span>
+      <span class="metric-txt"><span class="metric-label">${label}</span><span class="metric-val">${valueHtml}${sub ? `<small>${sub}</small>` : ""}</span></span></${tag}>`;
+  }
+
   async function pageDashboard(main) {
     if (!signedIn()) return pageDashboardVisitor(main);
-    const [cams, recent, today, all] = await Promise.all([
-      api("/api/cameras"), api("/api/violations?limit=40"), api("/api/stats?days=1&basis=detected"), api("/api/stats?days=36500&include_rejected=true")]);
+    const [cams, recent, today, week, all, disp] = await Promise.all([
+      api("/api/cameras"), api("/api/violations?limit=40"), api("/api/stats?days=1&basis=detected"),
+      api("/api/stats?days=7&basis=detected"), api("/api/stats?days=36500&include_rejected=true"),
+      api("/api/disputes?status=open&limit=1").catch(() => ({ open: 0 }))]);
+    const gpu = gpuMode();
     const byStatus = Object.fromEntries(all.by_status.map((r) => [r.status, r.n]));
     const reviewed = (byStatus.confirmed || 0) + (byStatus.rejected || 0);
     const precision = reviewed ? Math.round((100 * (byStatus.confirmed || 0)) / reviewed) + "%" : "–";
     const todayN = today.by_code.reduce((a, r) => a + r.n, 0);
     const allBy = Object.fromEntries(all.by_code.map((r) => [r.code, r.n]));
     const todayBy = Object.fromEntries(today.by_code.map((r) => [r.code, r.n]));
-    const rules = Object.values(state.meta.rules).sort((a, b) => a.code.localeCompare(b.code));
+    const rules = Object.values(state.meta.rules).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
     const coverage = (code) => {
       const withZones = cams.filter((c) => c.zones_ready);
       const on = withZones.filter((c) => c.rules && !c.rules[code]);
@@ -590,26 +701,18 @@
       return { on: 0, text: "off: " + why };
     };
     const plates = recent.items.filter((v) => v.plate_status === "read" || v.plate_status === "partial").length;
-    main.innerHTML = `
-      <div class="page-head"><div><h1>Control room</h1><p>Live cameras, recorded videos and violations as they are detected</p></div>
-        <span class="spacer"></span><a class="btn" href="#/review">${ICON.check}Review queue</a>${isAdmin() && !gpuMode() ? `<a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add camera</a>` : ""}</div>
-      <div class="tiles">
-        <div class="tile"><div class="label">Detected in the last 24 h</div><div class="value" id="k-today">${todayN}</div><div class="sub">excluding rejected</div></div>
-        <div class="tile accent-warn"><div class="label">Waiting for review</div><div class="value" id="k-pending">${byStatus.pending || 0}</div><div class="sub"><a href="#/review">Open review queue</a></div></div>
-        ${gpuMode() ? "" : `<div class="tile"><div class="label">Cameras online</div><div class="value"><span id="k-running">0</span><span class="of"> / ${cams.length}</span></div><div class="sub" id="k-run-sub">none running</div></div>`}
-        <div class="tile"><div class="label">Plates read (latest 40)</div><div class="value">${plates}</div><div class="sub">others: identify from images</div></div>
-        <div class="tile"><div class="label">Confirmed by reviewers</div><div class="value">${precision}</div><div class="sub">${reviewed} reviewed cases</div></div>
-      </div>
-      <div class="vtypes" id="vtypes">${rules.map((r) => {
-        const cv = coverage(r.code);
-        return `<a class="vtype${cv.on ? "" : " off"}" href="#/review?code=${r.code}" data-vt="${r.code}" title="${esc(r.title)} – ${esc(cv.text)}">
-          <div class="vt-head">${vcode(r.code)}<span class="vt-name">${esc(VSHORT[r.code] || r.title)}</span></div>
-          <div class="vt-num"><b data-vt-all="${r.code}">${allBy[r.code] || 0}</b><span class="muted small"> · <span data-vt-today="${r.code}">${todayBy[r.code] || 0}</span> today</span></div>
-          <div class="vt-cov small ${cv.on ? "muted" : "warn"}">${esc(cv.text)}</div></a>`;
-      }).join("")}</div>
-      ${gpuMode() ? '<div id="gpu-root" style="margin-bottom:18px"></div>' : ""}
-      <div class="dash"${gpuMode() ? ' style="grid-template-columns:minmax(0,1fr)"' : ""}>
-        ${gpuMode() ? "" : `<div class="cams" id="cams">${cams.length ? cams.map((c) => `
+    let latest = recent.items[0] || null;
+
+    // the camera shown in the left panel: the last one picked here, else the first
+    let sel = null;
+    try { sel = +localStorage.getItem("dash.cam") || null; } catch (e) { /* storage blocked */ }
+    if (!cams.some((c) => c.id === sel)) sel = cams.length ? cams[0].id : null;
+    const camOf = (id) => cams.find((c) => c.id === id);
+    const tabFromHash = (location.hash.split("?")[1] || "").match(/(?:^|&)tab=(\w+)/);
+    let tab = tabFromHash && ["overview", "live", "alerts"].includes(tabFromHash[1]) ? tabFromHash[1] : "overview";
+    const TABS = [["overview", "Overview"], ["live", gpu ? "GPU service" : "Live cameras"], ["alerts", "Alerts"]];
+
+    const camTiles = cams.length ? cams.map((c) => `
           <div class="cam-tile">${camView(c, c.status)}
             <div class="cam-meta"><div class="cam-title"><a class="name" href="#/camera/${c.id}" data-cam-name="${c.id}">${esc(c.name)}</a>
                 ${isAdmin() ? `<button class="btn ghost small" data-edit="${c.id}" title="Change the camera's name and location">${ICON.edit}Edit name &amp; location</button>` : ""}
@@ -618,26 +721,241 @@
               <span class="row" data-cam-btns="${c.id}" data-state="${esc(c.status.state)}">${camButtons(c, c.status)}</span>
               <div class="stats" data-cam-stats="${c.id}">${esc(camStatsText(c, c.status))}</div></div>
             <div class="traffic-strip hidden" data-traffic="${c.id}" data-hide="1"></div></div>`).join("")
-          : `<div class="card empty">${ICON.cam}<br>No cameras yet.${isAdmin() ? `<br><br><a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add a camera or video</a>` : "<br>An administrator adds them."}</div>`}
-        </div>`}
-        <div class="card feed-card"><div class="card-head"><h2>Live alerts</h2><span class="live-dot"></span><span class="spacer"></span><a class="small" href="#/review">Review all</a></div>
-          <div class="chips" id="feed-filter" role="group" aria-label="Show alerts of one type"><button type="button" class="on" data-f="" aria-pressed="true">All</button>${rules.map((r) => `<button type="button" data-f="${r.code}" aria-pressed="false" title="${esc(r.title)}">${r.code} · ${esc(VSHORT[r.code] || r.title)}</button>`).join("")}</div>
-          <div class="feed" id="feed">${recent.items.length ? recent.items.map((v) => feedItem(v)).join("") : `<div class="empty">No violations yet. They appear here the moment a camera or video detects one.</div>`}</div></div>
+      : `<div class="card empty">${ICON.cam}<br>No cameras yet.${isAdmin() ? `<br><br><a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add a camera or video</a>` : "<br>An administrator adds them."}</div>`;
+
+    main.innerHTML = `
+      <div class="dash">
+        <section class="place" aria-label="Selected camera">
+          ${cams.length ? `
+          <div class="place-head">
+            <label class="cam-pick"><span class="sr-only">Camera shown</span>
+              <select id="cam-pick">${cams.map((c) => `<option value="${c.id}"${c.id === sel ? " selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+              <span class="cam-pick-chev" aria-hidden="true">${ICON.chev}</span></label>
+            <div class="place-sub"><span id="place-state"></span><span class="muted small" id="place-upd"></span></div>
+          </div>
+          <dl class="place-facts">
+            <div><dt>Location</dt><dd id="place-loc"></dd></div>
+            <div><dt>Source</dt><dd id="place-src"></dd></div>
+          </dl>
+          <div class="place-view" id="place-view"></div>`
+          : `<div class="place-head"><div class="cam-pick static"><b>No cameras yet</b></div></div>
+             <p class="muted small place-note">${isAdmin() ? `Add a recorded video or a live camera to start. <a href="#/cameras?add=1">Add camera</a>` : "An administrator adds the cameras."}</p>`}
+          <div class="place-map">
+            <div id="dash-map" class="dash-map" role="region" aria-label="Map of camera positions in Dhaka"></div>
+            <div class="map-note" id="map-note" hidden></div>
+          </div>
+        </section>
+
+        <div class="dash-main">
+          <div class="dash-bar">
+            <div class="dash-tabs" role="tablist" aria-label="Dashboard views">${TABS.map(([k, l]) => `<button type="button" role="tab" id="tab-${k}"
+              aria-controls="pane-${k}" data-tab="${k}">${l}${k === "alerts" ? '<span class="tab-count" id="alert-new"></span>' : ""}</button>`).join("")}</div>
+            <span class="spacer"></span>
+            <a class="btn" href="#/review">${ICON.check}Review queue</a>
+            ${isAdmin() && !gpu ? `<a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add camera</a>` : ""}
+          </div>
+
+          <div class="pane" id="pane-overview" role="tabpanel" aria-labelledby="tab-overview">
+            <div class="sec-head"><h2>Traffic insights</h2></div>
+            <div class="ins-grid">
+              <article class="ins-card">
+                <header class="ins-head"><span class="ins-title">${ICON.alert}Violations by hour</span><span class="spacer"></span>
+                  <a class="small" href="#/stats">Statistics</a></header>
+                <div class="ins-sub muted small">Last 24 hours, by hour of day</div>
+                <div class="ins-num"><div class="big"><b id="k-today">${todayN}</b><span>cases</span></div>
+                  <ul class="legend"><li class="lg-avg">7-day average</li><li class="lg-max">Busiest hour</li><li class="lg-min">Quietest hour</li></ul></div>
+                <div class="chart-box" id="ch-hour"></div>
+              </article>
+              <article class="ins-card">
+                <header class="ins-head"><span class="ins-title">${ICON.gauge}Road speed</span><span class="spacer"></span>
+                  <span class="muted small" id="spd-cam"></span></header>
+                <div class="ins-sub muted small" id="spd-sub">Mean speed of the vehicles in view, while the camera runs</div>
+                <div class="ins-num"><div class="big"><b id="spd-now">–</b><span>km/h</span></div>
+                  <ul class="legend"><li class="lg-max">Fastest</li><li class="lg-min">Slowest</li></ul></div>
+                <div class="chart-box" id="ch-speed"></div>
+                <div class="spd-facts" id="spd-facts"></div>
+              </article>
+              <article class="ins-card" id="case-card">${caseCard(latest)}</article>
+              <article class="ins-card" id="trail-card">${trailCard(latest)}</article>
+            </div>
+
+            <div class="sec-head"><h2>Key metrics</h2></div>
+            <div class="metrics">
+              ${gpu ? metric(ICON.cam, "blue", "Videos analysed", `${cams.length}`, "", "#/cameras")
+                : metric(ICON.cam, "blue", "Cameras running", `<span id="k-running">0</span>`, `/ ${cams.length}`, "#/cameras")}
+              ${metric(ICON.alert, "red", "Detected, last 24 h", `<span id="k-today2">${todayN}</span>`, "cases")}
+              ${metric(ICON.queue, "amber", "Waiting for review", `<span id="k-pending">${byStatus.pending || 0}</span>`, "cases", "#/review")}
+              ${metric(ICON.plate, "green", "Plates read", `${plates}`, `/ ${recent.items.length} latest`)}
+              ${metric(ICON.shield, "green", "Confirmed by police", `${precision}`, `${reviewed} reviewed`)}
+              ${metric(ICON.scale, "violet", "Open disputes", `${disp.open || 0}`, "", "#/disputes")}
+            </div>
+
+            <div class="sec-head"><h2>By rule</h2><span class="muted small">all time, and today</span></div>
+            <div class="vtypes" id="vtypes">${rules.map((r) => {
+              const cv = coverage(r.code);
+              return `<a class="vtype${cv.on ? "" : " off"}" href="#/review?code=${r.code}" data-vt="${r.code}" title="${esc(r.title)}: ${esc(cv.text)}">
+                <div class="vt-head">${vcode(r.code)}<span class="vt-name">${esc(VSHORT[r.code] || r.title)}</span></div>
+                <div class="vt-num"><b data-vt-all="${r.code}">${allBy[r.code] || 0}</b><span class="muted small"> total, <span data-vt-today="${r.code}">${todayBy[r.code] || 0}</span> today</span></div>
+                <div class="vt-cov small ${cv.on ? "muted" : "warn"}">${esc(cv.text)}</div></a>`;
+            }).join("")}</div>
+          </div>
+
+          <div class="pane" id="pane-live" role="tabpanel" aria-labelledby="tab-live" hidden>
+            ${gpu ? '<div id="gpu-root" class="gpu-root"></div>' : `<div class="cams" id="cams">${camTiles}</div>`}
+          </div>
+
+          <div class="pane" id="pane-alerts" role="tabpanel" aria-labelledby="tab-alerts" hidden>
+            <div class="card feed-card"><div class="card-head"><h2>Live alerts</h2><span class="live-dot"></span><span class="spacer"></span><a class="small" href="#/review">Review all</a></div>
+              <div class="chips" id="feed-filter" role="group" aria-label="Show alerts of one type"><button type="button" class="on" data-f="" aria-pressed="true">All</button>${rules.map((r) => `<button type="button" data-f="${r.code}" aria-pressed="false" title="${esc(r.title)}">${r.code} ${esc(VSHORT[r.code] || r.title)}</button>`).join("")}</div>
+              <div class="feed" id="feed">${recent.items.length ? recent.items.map((v) => feedItem(v)).join("") : `<div class="empty">No violations yet. They appear here the moment a camera or video detects one.</div>`}</div></div>
+          </div>
+        </div>
       </div>`;
-    if (gpuMode()) window.Gpu.render($("#gpu-root"), App);
+
+    // ---- tabs (arrow keys move between them; the choice stays in the address so a reload keeps it)
+    let unseen = 0;
+    function showTab(k, focus) {
+      tab = k;
+      $$(".dash-tabs [role=tab]").forEach((b) => {
+        const on = b.dataset.tab === k;
+        b.setAttribute("aria-selected", String(on));
+        b.tabIndex = on ? 0 : -1;
+        if (on && focus) b.focus();
+      });
+      TABS.forEach(([t]) => { $("#pane-" + t).hidden = t !== k; });
+      if (k === "alerts") { unseen = 0; $("#alert-new").textContent = ""; }
+      history.replaceState(null, "", k === "overview" ? "#/" : "#/?tab=" + k);
+      if (k === "overview") drawHourChart();
+    }
+    $(".dash-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
+    $(".dash-tabs").addEventListener("keydown", (e) => {
+      const keys = TABS.map(([k]) => k), i = keys.indexOf(tab);
+      const j = e.key === "ArrowRight" ? (i + 1) % keys.length : e.key === "ArrowLeft" ? (i - 1 + keys.length) % keys.length
+        : e.key === "Home" ? 0 : e.key === "End" ? keys.length - 1 : -1;
+      if (j >= 0) { e.preventDefault(); showTab(keys[j], true); }
+    });
+
+    // ---- violations by hour: the last 24 hours against the 7-day average for the same hour
+    const hourly = Array(24).fill(0), avg = Array(24).fill(0);
+    today.by_hour.forEach((r) => { if (r.hour != null) hourly[r.hour] = r.n; });
+    week.by_hour.forEach((r) => { if (r.hour != null) avg[r.hour] = r.n / 7; });
+    const hourLabels = hourly.map((_, h) => String(h).padStart(2, "0") + ":00");
+    function drawHourChart() {
+      if ($("#pane-overview").hidden) return;
+      window.Dash.lineChart($("#ch-hour"), { values: hourly, average: avg, labels: hourLabels, xTicks: [0, 4, 8, 12, 16, 20, 23],
+        label: "Violations by hour of day, last 24 hours",
+        describe: (i, v) => `${v} case${v === 1 ? "" : "s"}, 7-day average ${avg[i].toFixed(1)}` });
+    }
+
+    // ---- road speed of the selected camera, sampled while this page is open
+    let samples = [];
+    function speedOf(t) {
+      const zs = Object.values((t && t.zones) || {});
+      let w = 0, sum = 0, veh = 0, queue = null, occ = [];
+      zs.forEach((z) => {
+        const n = +z.vehicles || 0;
+        veh += n;
+        if (fin(z.speed_kph) !== null) { sum += +z.speed_kph * Math.max(1, n); w += Math.max(1, n); }
+        if (fin(z.queue_m) !== null) queue = Math.max(queue || 0, +z.queue_m);
+        if (fin(z.occupancy) !== null) occ.push(+z.occupancy);
+      });
+      return { kph: w ? sum / w : null, veh, queue, occ: occ.length ? occ.reduce((a, b) => a + b, 0) / occ.length : null, zones: zs.length };
+    }
+    function drawSpeed(t) {
+      const cam = camOf(sel);
+      $("#spd-cam").textContent = cam ? cam.name : "";
+      const box = $("#ch-speed");
+      if (!t || !t.running) {
+        $("#spd-now").textContent = "–";
+        $("#spd-facts").innerHTML = "";
+        if (!samples.length) {
+          box.innerHTML = `<div class="ins-empty">${esc(gpu ? "Speeds from GPU runs are on the camera map and the Statistics page."
+            : (t && t.message) || "The camera is not running.")} ${gpu ? "" : "Start it from the camera panel to see the speed here."}</div>`;
+        }
+        return;
+      }
+      const s = speedOf(t);
+      samples.push({ at: new Date(), kph: s.kph });
+      if (samples.length > 90) samples = samples.slice(-90);
+      $("#spd-now").textContent = s.kph === null ? "–" : Math.round(s.kph);
+      $("#spd-facts").innerHTML = `<span><i>In view</i>${s.veh}</span><span><i>Longest queue</i>${s.queue === null ? "–" : Math.round(s.queue) + " m"}</span>
+        <span><i>Occupancy</i>${s.occ === null ? "–" : Math.round(s.occ * 100) + "%"}</span>`;
+      if (samples.length < 2) { box.innerHTML = '<div class="ins-empty">Measuring… the line starts with the next reading.</div>'; return; }
+      const n = samples.length;
+      window.Dash.lineChart(box, { values: samples.map((x) => (x.kph === null ? null : Math.round(x.kph * 10) / 10)),
+        labels: samples.map((x) => dhakaSecs.format(x.at)), xTicks: [0, Math.floor((n - 1) / 2), n - 1],
+        label: "Mean road speed over the last minutes", describe: (i, v) => (v === null ? "no vehicle measured" : `${v} km/h`) });
+    }
+
+    // ---- left panel: the selected camera, its live view and the map
+    let mapApi = null;
+    function drawPlace() {
+      const cam = camOf(sel);
+      if (!cam) return;
+      const st = state.status[cam.id] || cam.status;
+      $("#place-state").innerHTML = statePill(st);
+      $("#place-upd").textContent = "Updated " + dhakaTime.format(new Date());
+      $("#place-loc").textContent = cam.location || "No location set";
+      $("#place-src").textContent = cam.kind === "file" ? "Recorded video" : "Live camera";
+      $("#place-view").innerHTML = `${camView(cam, st)}
+        <div class="place-act"><span class="row" data-cam-btns="${cam.id}" data-state="">${camButtons(cam, st)}</span>
+          <span class="spacer"></span><a class="small" href="#/camera/${cam.id}">Camera page</a></div>
+        <div class="small muted place-stats" data-cam-stats="${cam.id}">${esc(camStatsText(cam, st))}</div>`;
+      if (mapApi) {
+        mapApi.select(cam.id);
+        const note = $("#map-note");
+        note.hidden = mapApi.isPlaced(cam.id);
+        note.innerHTML = `${esc(cam.name)} is not on the map yet. ${isAdmin() ? '<a href="#/map">Place it on the camera map</a>' : "An administrator can place it on the camera map."}`;
+      }
+    }
+    if (cams.length) {
+      drawPlace();
+      bindCamButtons($("#place-view"));
+      $("#cam-pick").onchange = (e) => {
+        sel = +e.target.value;
+        try { localStorage.setItem("dash.cam", sel); } catch (err) { /* storage blocked */ }
+        samples = [];
+        drawPlace();
+        drawSpeed(null);
+      };
+    }
+    drawSpeed(null);
+    window.Dash.miniMap($("#dash-map"), api, { selected: sel, onSelect: (id) => {
+      if (!camOf(id)) return;
+      $("#cam-pick").value = id; $("#cam-pick").dispatchEvent(new Event("change"));
+    } }).then((m) => {
+      if (!$("#dash-map")) { m.destroy(); return; }        // left the page while the map loaded
+      mapApi = m;
+      onLeave(() => m.destroy());
+      if (cams.length) drawPlace();
+    }).catch((e) => {
+      const box = $("#dash-map");
+      if (box) box.innerHTML = `<div class="ins-empty">The map could not load: ${esc(e.message)}. <a href="#/map">Open the camera map</a></div>`;
+    });
+
+    showTab(tab);
+
+    if (gpu) window.Gpu.render($("#gpu-root"), App);
     else {
       bindCamButtons($("#cams"));
       $("#cams").addEventListener("click", (e) => {
         const b = e.target.closest("[data-edit]");
         if (!b) return;
-        const cam = cams.find((c) => c.id === +b.dataset.edit);
+        const cam = camOf(+b.dataset.edit);
         editCameraModal(cam, (upd) => {
           Object.assign(cam, { name: upd.name, location: upd.location, source: upd.source });
           $(`[data-cam-name="${cam.id}"]`).textContent = upd.name;
           $(`[data-cam-loc="${cam.id}"]`).innerHTML = ICON.pin.replace("<svg", '<svg class="i"') + esc(upd.location || "No location set");
+          const opt = $(`#cam-pick option[value="${cam.id}"]`);
+          if (opt) opt.textContent = upd.name;
+          if (cam.id === sel) drawPlace();
         });
       });
     }
+    $("#case-card").addEventListener("click", (e) => {
+      const z = e.target.closest("[data-zoom]");
+      if (z) lightbox(z.dataset.zoom, latest ? latest.title : "");
+    });
     let filter = "";
     const applyFilter = () => $$("#feed .feed-item").forEach((it) => it.classList.toggle("hidden", !!filter && it.dataset.code !== filter));
     $("#feed-filter").onclick = (e) => {
@@ -651,25 +969,39 @@
       const it = e.target.closest("[data-vid]");
       if (it && !(e.metaKey || e.ctrlKey || e.shiftKey)) { e.preventDefault(); go(`#/review/${it.dataset.vid}`); }
     });
-    if (!gpuMode()) {
-      watchTraffic(drawTraffic);
+    if (!gpu) {
+      watchTraffic((id, t) => { drawTraffic(id, t); if (id === sel) drawSpeed(t); });
+      let lastKey = "";
       pollStatus((status) => {
         updateCamViews(cams, status);
-        const running = cams.filter((c) => status[c.id] && ["running", "starting", "reconnecting"].includes(status[c.id].state));
+        const running = cams.filter((c) => isLive(status[c.id]));
         $("#k-running").textContent = running.length;
-        $("#k-run-sub").textContent = running.length ? running.map((c) => c.name).join(", ") : "none running";
+        const st = status[sel];
+        const key = st ? st.state : "idle";
+        if ($("#place-state") && key !== lastKey) { lastKey = key; $("#place-state").innerHTML = statePill(st); }
+        if ($("#place-upd")) $("#place-upd").textContent = "Updated " + dhakaTime.format(new Date());
       });
     }
+    const redrawCase = () => { $("#case-card").innerHTML = caseCard(latest); $("#trail-card").innerHTML = trailCard(latest); };
     listeners.add((msg) => {
+      if ((msg.type === "plate" || msg.type === "explanation") && msg.violation && latest && msg.violation.id === latest.id) {
+        latest = { ...latest, ...msg.violation };
+        redrawCase();
+      }
       if (msg.type !== "violation") return;
       const feed = $("#feed");
       if (!feed) return;
       if (!feed.querySelector("[data-vid]")) feed.innerHTML = "";
       feed.insertAdjacentHTML("afterbegin", feedItem(msg.violation, true));
       applyFilter();
+      latest = msg.violation;
+      redrawCase();
+      if (tab !== "alerts") { unseen += 1; $("#alert-new").textContent = unseen; }
       const c = msg.violation.code;
-      $("#k-today").textContent = +$("#k-today").textContent + 1;
-      $("#k-pending").textContent = +$("#k-pending").textContent + 1;
+      ["#k-today", "#k-today2", "#k-pending"].forEach((k) => { const el = $(k); if (el) el.textContent = +el.textContent + 1; });
+      const h = +dhakaTime.format(new Date()).slice(0, 2);
+      hourly[h] += 1;
+      drawHourChart();
       const a = $(`[data-vt-all="${c}"]`), t = $(`[data-vt-today="${c}"]`);
       if (a) a.textContent = +a.textContent + 1;
       if (t) t.textContent = +t.textContent + 1;
@@ -2230,7 +2562,7 @@
   window.App = App;
 
   $("#theme-btn").onclick = () => {
-    const cur = document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+    const cur = document.documentElement.dataset.theme || "light";
     const next = cur === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = next;
     try { localStorage.setItem("theme", next); } catch (e) { /* storage blocked */ }
@@ -2314,6 +2646,7 @@
   const whoHTML = $("#who-box").innerHTML;
   function bootVisitor() {
     $("#who-box").hidden = false;
+    $("#bell").hidden = true;
     AuthGate.visitorBox($("#who-box"), "dashboard");
     $("#sse-text").textContent = "Sign in for live updates";
     tickOnline();
@@ -2324,6 +2657,9 @@
     $("#who-box").hidden = false;
     $("#who-name").textContent = state.me.name || state.me.username || "";
     $("#who-role").textContent = state.me.role === "admin" ? "Administrator" : "Traffic police";
+    const nm = (state.me.name || state.me.username || "?").trim();
+    $("#who-avatar").textContent = nm.split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
+    $("#bell").hidden = false;
     $("#nav-admin").hidden = !isAdmin();
     $("#nav-payments").hidden = !isAdmin();
     $("#signout").onclick = async () => {
