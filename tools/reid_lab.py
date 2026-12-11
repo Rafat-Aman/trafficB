@@ -210,6 +210,12 @@ def cmd_bench(a):
             print(f"(no feats_{m}.npz: skipped)")
             continue
         F = load_feats(m)
+        # the team model re-embedded here must not overwrite the methods above, which use the pipeline's own vectors
+        # for EVERY vehicle: a subset run's masked galleries are smaller, so its ranks are not comparable
+        tag = "team (re-embedded)" if m == "team" else m
+        cover = {c: np.array([L.key(p) in F for p in ps]) for c, ps in cams.items() if ps}
+        if sum(int((~v).sum()) for v in cover.values()):
+            tag += " [SUBSET gallery: not comparable]"
         present = {c: np.array([L.key(p) in F for p in ps]) for c, ps in cams.items() if ps}
         missing = sum(int((~v).sum()) for v in present.values())
         mean_vec = {k: v.mean(0) for k, v in F.items()}
@@ -233,8 +239,8 @@ def cmd_bench(a):
                 M[:, ~present[cb]] = -9.0
                 out[(ca, cb)] = M
             return out
-        methods[f"{m}"] = masked(L.cos_sims(Vm, PAIRS))
-        methods[f"{m} + centre"] = masked(L.cos_sims(Cm, PAIRS))
+        methods[f"{tag}"] = masked(L.cos_sims(Vm, PAIRS))
+        methods[f"{tag} + centre"] = masked(L.cos_sims(Cm, PAIRS))
         # set-to-set: each crop's best match in the other set, averaged both ways (centred crops)
         keys = {c: [L.key(p) for p in ps] for c, ps in cams.items() if ps}
         mu = {}
@@ -258,11 +264,11 @@ def cmd_bench(a):
                     G = Aset[x] @ Bset[y].T
                     M[i, j] = 0.5 * (G.max(1).mean() + G.max(0).mean())
             Sset[(ca, cb)] = M
-        methods[f"{m} + centre, set-to-set"] = Sset
+        methods[f"{tag} + centre, set-to-set"] = Sset
         if m != "team":
-            methods[f"fuse team+{m} (centred)"] = masked(L.fuse(methods["team + centre"], methods[f"{m} + centre"]))
+            methods[f"fuse team+{tag} (centred)"] = masked(L.fuse(methods["team + centre"], methods[f"{tag} + centre"]))
         if missing:
-            print(f"{m}: {missing} paths without features: left out of every gallery for its methods")
+            print(f"{tag}: {missing} paths without features: left out of every gallery for its methods")
     rep = {}
     for name, S in methods.items():
         r = L.report(Q, S, base)

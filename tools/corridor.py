@@ -299,13 +299,13 @@ def _load_paths(a):
 
 
 def _reid_post(a, cameras):
-    """Each recording's mean ReID vector subtracted before matching (docs/REID_DHAKA.md: what a camera's light and
+    """Each recording's mean ReID vector subtracted, then a mild whitening (256 dims, half strength) before matching (docs/REID_DHAKA.md: what a camera's light and
     angle add to all its vehicles says nothing about which is which). After duplicate merging and joining, which
     keep the raw vectors. --raw-reid turns it off."""
     if getattr(a, "raw_reid", False):
         return {"applied": False, "reason": "--raw-reid"}
     from surveillance.corridor import reid_post as RP
-    res = RP.postprocess(cameras, whiten=False)
+    res = RP.postprocess(cameras, whiten=True, dim=256, shrink=0.5)   # chosen on the team's labels + plates, 2026-12-11
     print("reid vectors:", json.dumps(res))
     return res
 
