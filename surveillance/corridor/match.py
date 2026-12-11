@@ -101,7 +101,8 @@ def pair_cost(a, b, use_plates=True, params=None):
     cb = b.get("vec")
     if ca is not None and cb is not None:
         cos = float(np.dot(ca, cb) / (np.linalg.norm(ca) * np.linalg.norm(cb) + 1e-9))
-        terms["reid"] = -float(np.clip((cos - P["reid_mid"]) / P["reid_scale"], -4.0, 6.0))
+        # capped at 8 (twice NO_MATCH): a clearly different look can veto a link that only the clock supports
+        terms["reid"] = -float(np.clip((cos - P["reid_mid"]) / P["reid_scale"], -P.get("reid_veto", 8.0), 6.0))
         terms["cos"] = round(cos, 3)
     if a.get("colour") and b.get("colour") and "mixed" not in (a["colour"], b["colour"]):
         terms["colour"] = -0.7 if a["colour"] == b["colour"] else 0.7

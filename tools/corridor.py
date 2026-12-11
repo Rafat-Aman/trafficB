@@ -298,15 +298,29 @@ def _load_paths(a):
     return recs, cal, scene, packs, cameras
 
 
+def _reid_post(a, cameras):
+    """Each recording's mean ReID vector subtracted before matching (docs/REID_DHAKA.md: what a camera's light and
+    angle add to all its vehicles says nothing about which is which). After duplicate merging and joining, which
+    keep the raw vectors. --raw-reid turns it off."""
+    if getattr(a, "raw_reid", False):
+        return {"applied": False, "reason": "--raw-reid"}
+    from surveillance.corridor import reid_post as RP
+    res = RP.postprocess(cameras, whiten=False)
+    print("reid vectors:", json.dumps(res))
+    return res
+
+
 def cmd_build(a):
     """Packed GPU results (or local caches) -> paths -> one id per vehicle across cameras -> the 3D page's files."""
     from surveillance.corridor import export as EX, match as MT
     recs, cal, scene, packs, cameras = _load_paths(a)
+    post = _reid_post(a, cameras)
     params = MT.fit_costs(MT.plate_pairs(cameras)) if not a.no_fit else None
     print("matching costs:", json.dumps(params) if params else "defaults (too few plate-confirmed pairs to fit)")
     links = MT.link(cameras, use_plates=not a.no_plates, params=params)
     st = EX.write(a.out, scene, cal, recs, packs, cameras, links)
     st["matching"]["costs"] = params or {k: v for k, v in MT.DEFAULTS.items()}
+    st["matching"]["reid_post"] = post
     (Path(a.out) / "stats.json").write_text(json.dumps(st, separators=(",", ":")))
     (Path(a.out) / "links.json").write_text(json.dumps(links, default=float) + "\n")
     print(json.dumps(st["matching"]), json.dumps({k: {kk: v[kk] for kk in ("n", "travel_s", "kmh")}
@@ -324,6 +338,7 @@ def cmd_eval(a):
         print(json.dumps(res, indent=1))
         return
     recs, cal, scene, packs, cameras = _load_paths(a)
+    _reid_post(a, cameras)
     # untuned defaults, then 2-fold: costs fitted on plate pairs of one half of the timeline, scored on the other
     res = {"defaults": EV.plate_check(cameras, MT.link(cameras, use_plates=False, log=lambda *x: None))}
     allp = MT.plate_pairs(cameras)
@@ -676,6 +691,7 @@ def main(argv=None):
     s.add_argument("--no-plates", action="store_true", help="match without plate evidence (for the accuracy check)")
     s.add_argument("--no-fit", action="store_true", help="keep the default costs (do not fit them on plate pairs)")
     s.add_argument("--partial", action="store_true", help="also use recordings whose harvest has not finished")
+    s.add_argument("--raw-reid", action="store_true", help="match on the raw ReID vectors (no per-recording centring)")
     s.set_defaults(fn=cmd_build)
     s = sub.add_parser("eval", help="matching accuracy: plates as truth, a by-eye check page, scoring answers")
     s.add_argument("--packs", nargs="+", default=[str(DEFAULT_DATA / "corridor" / "results")])
@@ -686,6 +702,7 @@ def main(argv=None):
     s.add_argument("--n", type=int, default=50, help="vehicles on the by-eye check page")
     s.add_argument("--answers", default=None, help="the JSON the check page downloads: score it")
     s.add_argument("--partial", action="store_true", help="also use recordings whose harvest has not finished")
+    s.add_argument("--raw-reid", action="store_true", help="match on the raw ReID vectors (no per-recording centring)")
     s.set_defaults(fn=cmd_eval)
     s = sub.add_parser("render", help="an MP4 of the 3D page (headless Chrome, frame by frame)")
     s.add_argument("--view", default=str(DEFAULT_DATA / "corridor" / "view"))
