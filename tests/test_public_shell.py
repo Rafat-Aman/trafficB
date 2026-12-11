@@ -133,6 +133,25 @@ class ProtectedApiTests(ServerScratch):
         self.assertEqual((status, body), (200, b'{"signed_in":false}'))
         self.assertEqual(hdrs.get("cache-control"), "no-store")
 
+    def test_the_landing_map_is_public_but_holds_no_vehicles(self):
+        for path in ("/api/landing/sites", "/api/landing/map-config"):
+            status, hdrs, body = self.call("GET", path)
+            self.assertEqual(status, 200, path)
+            self.assertEqual(hdrs.get("cache-control"), "no-store", path)
+            for word in (b"plate", b"vehicles", b"thumbs", b"segments"):
+                self.assertNotIn(word, body, f"{path} sends {word!r} to a visitor")
+
+    def test_the_landing_map_falls_back_to_openstreetmap_after_the_months_google_loads(self):
+        from datetime import datetime
+        from surveillance import api_map
+        api_map.ensure_schema(self.store)
+        june, july = datetime(2026, 6, 15), datetime(2026, 7, 1)
+        self.assertEqual([api_map.count_landing_load(self.store, 3, june) for _ in range(5)], [1, 2, 3, None, None])
+        self.assertEqual(api_map.landing_loads(self.store, june), 3)          # refused loads are not counted
+        self.assertEqual(api_map.count_landing_load(self.store, 3, july), 1)  # a new month starts again
+        self.assertEqual(api_map.landing_cap({"LANDING_GOOGLE_MAP_LOADS": "250"}), 250)
+        self.assertEqual(api_map.landing_cap({}), api_map.LANDING_CAP_DEFAULT)
+
     def test_signed_in_answers_are_not_cached_either(self):
         hdrs = self.call("GET", "/api/violations", self.ctrl)[1]
         self.assertEqual(hdrs.get("cache-control"), "no-store")

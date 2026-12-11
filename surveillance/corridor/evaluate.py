@@ -57,8 +57,18 @@ def plate_check(cameras, links, order=("kuril", "shewra", "kurmitola"), t_range=
                 b = cameras[cb][j]
                 if 0 < b["t0"] - a["t1"] < 900:          # a plausible trip, not a second visit an hour later
                     truth.add((i, j))
-        # the matcher's links between plate-read vehicles (for the skip pair, only links that skipped the middle)
+        # the matcher's links between plate-read vehicles. For the outer pair that is the end-to-end identity the
+        # page shows: the chain through the middle camera plus the links that skipped it (vehicles it missed)
         lk = [(l["a"], l["b"]) for l in links if l["from"] == ca and l["to"] == cb]
+        direct = len(lk)
+        if (ca, cb) == (order[0], order[2]):
+            nxt = {}
+            for l in links:
+                if l["from"] == order[1] and l["to"] == order[2]:
+                    nxt[l["a"]] = l["b"]
+            lk += [(l["a"], nxt[l["b"]]) for l in links if l["from"] == order[0] and l["to"] == order[1] and l["b"] in nxt]
+            for i, j in lk[direct:]:
+                linked.add((ca, i, cb, j))
         platedA = {i for i, _ in A}
         platedB = {j for j, _ in B}
         judged = [(i, j) for i, j in lk if i in platedA and j in platedB]
@@ -76,6 +86,7 @@ def plate_check(cameras, links, order=("kuril", "shewra", "kurmitola"), t_range=
             "precision_incl_one_digit_misreads": round((len(good) + len(near)) / len(judged), 3) if judged else None,
             "one_digit_apart": len(near),
             "precision_strict_full_text": round(len(strict) / len(judged), 3) if judged else None,
+            "links_direct": direct, "links_via_middle": len(lk) - direct,
         }
     return out
 

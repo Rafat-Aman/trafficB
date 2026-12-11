@@ -214,6 +214,21 @@ class Export(unittest.TestCase):
 
 
 class Website(unittest.TestCase):
+    def test_landing_sites_finds_when_all_three_cameras_recorded(self):
+        from surveillance.api_corridor import landing_sites
+        rec = lambda stem, t0, t1: {"stem": stem, "t0": t0, "t1": t1, "footprint": [[100.0, -5.0], [140.0, 5.0]]}
+        scene = {"origin": {"lat": 23.818, "lon": 90.4135}, "corridor": {"line": [[0.0, 0.0], [0.0, 1000.0]]},
+                 "timeline_start": "2026-12-11T12:25:05+06:00", "site": "x", "title": "x",
+                 "cameras": [{"id": "a", "name": "A", "s": 100.0, "recordings": [rec("a1", 0, 300), rec("a2", 400, 900)]},
+                             {"id": "b", "name": "B", "s": 400.0, "recordings": [rec("b1", 50, 650)]},
+                             {"id": "c", "name": "C", "s": 700.0, "recordings": [rec("c1", 100, 250), rec("c2", 450, 800)]}]}
+        out = landing_sites(scene)
+        self.assertEqual((out["all_three"]["t0"], out["all_three"]["t1"]), (450, 650))   # a2 & b1 & c2: 200 s, longer than 150
+        self.assertEqual(out["all_three"]["start"], "2026-12-11T12:32:35+06:00")
+        lat, lon = out["cameras"][0]["recordings"][0]["footprint"][0]
+        self.assertAlmostEqual(lat, 23.818 + 100 / 111195.0, places=5)              # 100 m north of the origin
+        self.assertNotIn("vehicles", out)
+
     def test_file_route_only_serves_known_files_under_the_view_folder(self):
         import tempfile
         from pathlib import Path as P
