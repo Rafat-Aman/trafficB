@@ -573,6 +573,7 @@
   // place of the data. Nothing is requested. "Add camera" opens the sign-in popup and then the camera form.
   function pageDashboardVisitor(main) {
     main.innerHTML = `
+      <section class="landing" id="landing" aria-label="Cameras on the map"></section>
       <div class="dash">
         <section class="place place-locked" aria-label="Camera">
           <div class="place-head"><div class="cam-pick static"><b>Dhaka cameras</b></div>
@@ -588,6 +589,7 @@
         </div>
       </div>`;
     AuthGate.prompt($("#dash-locked"), "Sign in to see the cameras, the cases they found, and the statistics.");
+    if (window.Landing) window.Landing.mount($("#landing"), { signedIn: false });
     if (gpuMode()) return window.Gpu.render($("#gpu-root"), App);
     $("#v-add").onclick = () => AuthGate.require({ resuming: true }).then(() => go("#/cameras?add=1")).catch(() => { /* cancelled */ });
   }
@@ -724,6 +726,7 @@
       : `<div class="card empty">${ICON.cam}<br>No cameras yet.${isAdmin() ? `<br><br><a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add a camera or video</a>` : "<br>An administrator adds them."}</div>`;
 
     main.innerHTML = `
+      <section class="landing" id="landing" aria-label="Cameras on the map"></section>
       <div class="dash">
         <section class="place" aria-label="Selected camera">
           ${cams.length ? `
@@ -920,6 +923,7 @@
       };
     }
     drawSpeed(null);
+    if (window.Landing) window.Landing.mount($("#landing"), { signedIn: true });
     window.Dash.miniMap($("#dash-map"), api, { selected: sel, onSelect: (id) => {
       if (!camOf(id)) return;
       $("#cam-pick").value = id; $("#cam-pick").dispatchEvent(new Event("change"));
