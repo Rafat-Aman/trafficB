@@ -12,6 +12,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { modelFor, vehicleGeometry, vehicleSize, vehicleMaterial, vehicleShadow, unknownBadge, setVehicleTheme, setVehicleColour } from "./vehicle3d.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -177,74 +178,14 @@ function merge(parts) {
   return mergeGeometries(clean, false);
 }
 
-/* ------------------------------------------------------------------ vehicle models (one merged mesh each) */
-const NAMED = { white: 0xdde1e4, silver: 0xa7acb2, grey: 0x6b7178, black: 0x26292d, red: 0x9a2c27, orange: 0xb5672c,
-  yellow: 0xc4a02e, green: 0x3c7653, blue: 0x2e4f7a, purple: 0x5c4b78, brown: 0x6b5040, mixed: 0x8d9298 };
-const DIMS = { Car: [4.4, 1.75, 1.45], MPV: [4.6, 1.75, 1.85], Pickup: [5.0, 1.8, 1.8], Bus: [11, 2.5, 3.2],
-  Truck: [8, 2.4, 3.1], CNG: [2.65, 1.35, 1.7], Easybike: [2.8, 1.15, 1.8], Leguna: [3.8, 1.6, 2.0], Motorbike: [1.95, 0.75, 1.5],
-  Bicycle: [1.8, 0.6, 1.6], Rickshaw: [2.5, 1.1, 1.9], Van: [2.6, 1.2, 1.5], Wheelbarrow: [1.5, 0.7, 1.0],
-  Bhotbhoti: [3.5, 1.6, 1.8], PowerTiller: [3.0, 1.2, 1.5], Pedestrian: [0.5, 0.5, 1.65] };
-const TYRE = 0x16181b, GLASS = 0x1c2633, TAIL = 0xff3b30, HEAD = 0xfff2c4, SKIN = 0x9c6b4a, SHIRT = 0x4b6a8f;
-
-function wheels(L, W, r, xs) { return xs.map((x) => [cyl(r, 0.25, x, r, W / 2 - 0.1, TYRE), cyl(r, 0.25, x, r, -W / 2 + 0.1, TYRE)]).flat(); }
-function rider(x, y, shirt = SHIRT) {
-  return [cyl(0.2, 0.6, x, y + 0.35, 0, shirt, "y", 8), ball(0.15, x, y + 0.8, 0, 0x22252a)];
-}
-const modelCache = new Map();
-function vehicleGeometry(cls, colour) {
-  const key = cls + "|" + colour;
-  if (modelCache.has(key)) return modelCache.get(key);
-  const [L, W, H] = DIMS[cls] || DIMS.Car;
-  let body = NAMED[colour] ?? 0xb7bcc2;
-  const parts = [];
-  if (cls === "CNG") {                      // green auto-rickshaw with a dark canvas top
-    parts.push(box(W, 0.75, L * 0.95, 0.05, 0.35, 0, 0x2f7550), box(W * 0.98, 0.65, L * 0.7, 0.35, 1.05, 0, 0x262a2f),
-      box(W * 0.9, 0.08, L * 0.72, 0.33, 1.7, 0, 0x1f2226), box(0.08, 0.18, 0.05, -0.02, 0.62, W * 0.3, TAIL), box(0.08, 0.18, 0.05, -0.02, 0.62, -W * 0.3, TAIL),
-      cyl(0.24, 0.2, L * 0.85, 0.24, 0, TYRE), cyl(0.24, 0.2, 0.45, 0.24, W / 2 - 0.08, TYRE), cyl(0.24, 0.2, 0.45, 0.24, -W / 2 + 0.08, TYRE));
-  } else if (cls === "Easybike" || cls === "Leguna" || cls === "Bhotbhoti" || cls === "PowerTiller") {
-    const c = cls === "Easybike" ? 0x2a9d8f : body;
-    parts.push(box(W, H * 0.45, L, 0, 0.35, 0, c), box(W * 0.95, 0.08, L * 0.8, 0.1, H - 0.08, 0, 0x2a2e33),
-      box(0.06, H * 0.5, 0.06, 0.15, 0.6, W / 2 - 0.05, 0x333), box(0.06, H * 0.5, 0.06, 0.15, 0.6, -W / 2 + 0.05, 0x333),
-      ...wheels(L, W, 0.3, [0.5, L - 0.5]));
-  } else if (cls === "Motorbike" || cls === "Bicycle") {
-    const r = cls === "Bicycle" ? 0.33 : 0.3;
-    parts.push(cyl(r, 0.1, 0.35, r, 0, TYRE), cyl(r, 0.1, L - 0.35, r, 0, TYRE), box(0.3, 0.32, L * 0.62, L * 0.18, r + 0.05, 0, cls === "Bicycle" ? 0x555 : body),
-      box(0.06, 0.14, 0.05, 0.05, r + 0.2, 0, TAIL), ...rider(L * 0.45, r + 0.45));
-  } else if (cls === "Rickshaw" || cls === "Van" || cls === "Wheelbarrow") {
-    parts.push(box(W, 0.3, L * 0.55, 0, 0.45, 0, cls === "Rickshaw" ? 0xb03a6f : 0x6b5a3a), cyl(0.32, 0.08, 0.35, 0.32, W / 2 - 0.05, TYRE),
-      cyl(0.32, 0.08, 0.35, 0.32, -W / 2 + 0.05, TYRE), cyl(0.32, 0.08, L - 0.3, 0.32, 0, TYRE), ...rider(L - 0.6, 0.55, 0x7a5c3a));
-    if (cls === "Rickshaw") { const hood = new THREE.CylinderGeometry(0.62, 0.62, W, 10, 1, false, 0, Math.PI); hood.rotateX(Math.PI / 2); hood.translate(0.45, 1.15, 0); parts.push(colourGeom(hood.toNonIndexed(), 0x262626)); }
-  } else if (cls === "Pedestrian") {
-    parts.push(cyl(0.22, 0.85, 0.25, 0.43, 0, 0x2f3b4c, "y", 8), cyl(0.24, 0.6, 0.25, 1.15, 0, SHIRT, "y", 8), ball(0.13, 0.25, 1.55, 0, SKIN));
-  } else if (cls === "Bus") {
-    parts.push(box(W, H - 0.45, L, 0, 0.4, 0, body), box(W + 0.02, 0.9, L * 0.92, L * 0.04, 1.75, 0, GLASS), box(W * 0.96, 0.12, L * 0.96, L * 0.02, H - 0.05, 0, 0xd9dde2),
-      box(0.05, 0.35, 0.05, -0.03, 0.75, W * 0.38, TAIL), box(0.05, 0.35, 0.05, -0.03, 0.75, -W * 0.38, TAIL),
-      box(0.05, 0.25, 0.05, L, 0.7, W * 0.38, HEAD), box(0.05, 0.25, 0.05, L, 0.7, -W * 0.38, HEAD), ...wheels(L, W, 0.5, [1.6, L - 2.4]));
-  } else if (cls === "Truck") {
-    parts.push(box(W, H * 0.72, L * 0.7, 0, 0.6, 0, body), box(W, H * 0.62, L * 0.26, L * 0.73, 0.6, 0, 0xc9a227),
-      box(W * 1.01, 0.6, L * 0.1, L * 0.89, 1.45, 0, GLASS), ...wheels(L, W, 0.5, [1.2, 2.5, L - 1.3]),
-      box(0.05, 0.25, 0.05, -0.03, 0.8, W * 0.4, TAIL), box(0.05, 0.25, 0.05, -0.03, 0.8, -W * 0.4, TAIL));
-  } else {                                     // Car, MPV, Pickup
-    const tall = cls === "MPV", pick = cls === "Pickup";
-    const bodyH = pick ? 0.75 : 0.7, cabH = tall ? 0.85 : 0.6;
-    parts.push(box(W, bodyH, L, 0, 0.3, 0, body));
-    if (pick) parts.push(box(W * 0.94, cabH, L * 0.42, L * 0.5, 0.3 + bodyH, 0, body), box(W * 0.95, cabH * 0.65, L * 0.36, L * 0.53, 0.3 + bodyH + 0.08, 0, GLASS));
-    else parts.push(box(W * 0.9, cabH, L * (tall ? 0.7 : 0.52), L * (tall ? 0.12 : 0.24), 0.3 + bodyH, 0, body),
-      box(W * 0.92, cabH * 0.7, L * (tall ? 0.68 : 0.5), L * (tall ? 0.13 : 0.25), 0.3 + bodyH + 0.06, 0, GLASS));
-    parts.push(box(0.05, 0.16, 0.05, -0.03, 0.75, W * 0.38, TAIL), box(0.05, 0.16, 0.05, -0.03, 0.75, -W * 0.38, TAIL),
-      box(0.05, 0.14, 0.05, L, 0.7, W * 0.36, HEAD), box(0.05, 0.14, 0.05, L, 0.7, -W * 0.36, HEAD), ...wheels(L, W, 0.32, [0.85, L - 0.9]));
-  }
-  const g = merge(parts); g.computeBoundingSphere();
-  modelCache.set(key, g);
-  return g;
-}
+/* vehicle models: web/vehicle3d.js (smooth shells; colour on/off; head, tail, brake and indicator lamps) */
 
 /* ------------------------------------------------------------------ the static world */
 let scene, renderer, camera, controls, line, S0, S1, sceneData, vehicles = [], stats = null, world = null, overlay = null;
 const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05 });
-const ghostMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05, transparent: true, opacity: 0.32, depthWrite: false });
-const fadeMats = [];          // per-opacity variants for fade in/out
-for (let k = 1; k <= 8; k++) fadeMats.push(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.05, transparent: true, opacity: k / 9, depthWrite: k > 5 }));
+/* the vehicles' materials (web/vehicle3d.js): seen, seen and braking, estimated (see-through), fading in or out */
+const VMAT = { solid: vehicleMaterial(), brake: vehicleMaterial({ brake: true }), ghost: vehicleMaterial({ opacity: 0.32, depthWrite: false }),
+  fades: [1, 2, 3, 4, 5, 6, 7, 8].map((k) => vehicleMaterial({ opacity: k / 9, depthWrite: k > 5 })) };
 let medianAt = () => MEDIAN_MIN;
 /* the road and ground take day or night colours (setTheme): the night palette is the one built with, the day one
    below, or a lighter mix of it; vertex-coloured meshes are brightened by a factor instead */
@@ -495,10 +436,9 @@ function buildings(sc, grp) {
 /* ------------------------------------------------------------------ vehicles on the clock */
 function prepVehicles(list) {
   for (const v of list) {
-    v.mesh = new THREE.Mesh(vehicleGeometry(v.cls, v.colour), solidMat);
-    v.mesh.visible = false; v.mesh.userData.vehicle = v; v.mesh.matrixAutoUpdate = true;
-    v.len = (DIMS[v.cls] || DIMS.Car)[0];
-    scene.add(v.mesh);
+    v.model = modelFor(v);                     // its class, or an unidentified shape when the type is not settled
+    [v.len, , v.height] = vehicleSize(v.model.kind);
+    v.mesh = null;
   }
   list.sort((a, b) => a.t0 - b.t0);
   return list;
@@ -540,25 +480,42 @@ function makeBeacons(n) {
   scene.add(beacons);
 }
 const C_SEEN = new THREE.Color(0x6cc9a4), C_EST = new THREE.Color(0xd6b36e);
+/* a vehicle's model, made the first time it is on screen (with its contact shadow, and a "?" when unidentified) */
+function vehicleMesh(v) {
+  if (v.mesh) return v.mesh;
+  v.mesh = new THREE.Mesh(vehicleGeometry(v.model.kind, v.colour, v.id), VMAT.solid);
+  v.shadow = vehicleShadow(v.model.kind); v.mesh.add(v.shadow);
+  if (v.model.unidentified) v.mesh.add(unknownBadge(v.model.kind));
+  v.mesh.visible = false; v.mesh.userData.vehicle = v;
+  scene.add(v.mesh);
+  return v.mesh;
+}
+const BRAKE_STOP = 0.6, BRAKE_DECEL = 1.2;     // m/s and m/s2: the brake lamps light when stopped or slowing harder
 function placeVehicles(T) {
   nowStates.clear();
   let seen = 0, est = 0, nb = 0;
   const bp = beacons.geometry.attributes.position, bc = beacons.geometry.attributes.color;
   for (const v of vehicles) {
-    if (v.t0 - 2 > T || v.t1 + 2 < T) { if (v.mesh.visible) v.mesh.visible = false; continue; }
+    if (v.t0 - 2 > T || v.t1 + 2 < T) { if (v.mesh && v.mesh.visible) v.mesh.visible = false; continue; }
     const st = stateAt(v, T);
-    if (!st) { v.mesh.visible = false; continue; }
+    if (!st) { if (v.mesh) v.mesh.visible = false; continue; }
+    vehicleMesh(v);
     nowStates.set(v, st);
     const ahead = st.s + v.len / 2;            // the measured point is the vehicle's rear; the model's origin too
     const p = line.world(st.s, st.d, 0), h = line.heading(ahead);
     v.mesh.position.copy(p);
     v.mesh.rotation.y = Math.atan2(h.dy, h.dx);
     const isEst = st.seg.kind === "estimated";
-    v.mesh.material = isEst ? ghostMat : st.fade < 0.999 ? fadeMats[Math.max(0, Math.min(7, Math.floor(st.fade * 8)))] : solidMat;
+    // brake lamps from the measured speed (seen stretches only: between cameras the speed is an estimate)
+    const fading = st.fade < 0.999;
+    let brake = false;
+    if (!isEst && !fading) brake = st.v < BRAKE_STOP || (st.v - sampleSeg(st.seg, T - 0.6)[2]) / 0.6 < -BRAKE_DECEL;
+    v.mesh.material = isEst ? VMAT.ghost : fading ? VMAT.fades[Math.max(0, Math.min(7, Math.floor(st.fade * 8)))] : brake ? VMAT.brake : VMAT.solid;
+    v.shadow.visible = !isEst && !fading;
     v.mesh.visible = true;
     if (isEst) est++; else seen++;
     if (nb < bp.count) {
-      bp.setXYZ(nb, p.x, (DIMS[v.cls] || DIMS.Car)[2] + 2.2, p.z);
+      bp.setXYZ(nb, p.x, v.height + 2.2, p.z);
       const c = isEst ? C_EST : C_SEEN; bc.setXYZ(nb, c.r, c.g, c.b); nb++;
     }
   }
@@ -670,7 +627,8 @@ function describeVehicle(v) {
     body.append(tr);
   }
   tbl.classList.toggle("hidden", !rows.length);
-  const what = [v.colour, v.cls ? v.cls.toLowerCase() : "vehicle"].filter(Boolean).join(" ");
+  const what = v.model && v.model.unidentified ? [v.colour, `vehicle of unsettled type (the detector said ${v.cls || "nothing"} for only part of its frames)`].filter(Boolean).join(" ")
+    : [v.colour, v.cls ? v.cls.toLowerCase() : "vehicle"].filter(Boolean).join(" ");
   const parts = [`${what[0].toUpperCase()}${what.slice(1)}${v.width_m ? `, about ${v.width_m.toFixed(1)} m wide` : ""}.`];
   if (rows.length) parts.push(`Seen by ${rows.map((r) => `${CAM_NAME[r.cam]} at ${fmtClock(r.t)}`).join(", ")}.`);
   const missing = CAM_ORDER.filter((c) => !v.seen.includes(c));
@@ -980,6 +938,14 @@ async function main() {
   $("#camera-pick").addEventListener("change", (e) => { camPick = e.target.value; cameraView(); });
   $("#btn-stats").addEventListener("click", () => { $("#stats").classList.toggle("hidden"); $("#videos").classList.add("hidden"); syncVideos(); });
   $("#btn-theme").addEventListener("click", () => setTheme(!document.body.classList.contains("day")));
+  // colour on: each vehicle in the colour its cameras measured; off: one grey for all, lamps still lit (as Tesla shows traffic)
+  const setColour = (on, keep = true) => {
+    setVehicleColour(on); $("#btn-colour").classList.toggle("on", on);
+    if (keep) try { localStorage.setItem("corridor.colour", on ? "on" : "off"); } catch (e) { /* private mode */ }
+  };
+  let colourPref = null; try { colourPref = localStorage.getItem("corridor.colour"); } catch (e) { /* private mode */ }
+  setColour(PARAMS.has("mono") ? false : colourPref !== "off", false);
+  $("#btn-colour").addEventListener("click", () => setColour(!$("#btn-colour").classList.contains("on")));
   $("#btn-google").addEventListener("click", () => setGoogle(!GOOGLE.on));
   $("#next-matched").addEventListener("click", nextMatched);
   $("#hud-close").addEventListener("click", () => select(null));
@@ -990,7 +956,7 @@ async function main() {
     if (dragged(e)) return;                       // the end of a pan or a turn, not a click on a vehicle
     ndc.set(e.clientX / window.innerWidth * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
     ray.setFromCamera(ndc, camera);
-    const hits = ray.intersectObjects(vehicles.filter((v) => v.mesh.visible).map((v) => v.mesh), false);
+    const hits = ray.intersectObjects(vehicles.filter((v) => v.mesh && v.mesh.visible).map((v) => v.mesh), false);
     if (hits.length) select(hits[0].object.userData.vehicle); else if (!e.shiftKey) select(null);
   });
   window.addEventListener("resize", () => { renderer.setSize(window.innerWidth, window.innerHeight); camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); if (mode === "camera") cameraView(); });
@@ -1067,7 +1033,7 @@ function setupControls() {
     if (mode === "overview") return;
     const r = el.getBoundingClientRect(), n = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
     const ray = new THREE.Raycaster(); ray.setFromCamera(n, camera);
-    if (ray.intersectObjects(vehicles.filter((v) => v.mesh.visible).map((v) => v.mesh), false).length) return;   // a click on a vehicle
+    if (ray.intersectObjects(vehicles.filter((v) => v.mesh && v.mesh.visible).map((v) => v.mesh), false).length) return;   // a click on a vehicle
     toOverviewHere();
   }, { capture: true });
   el.addEventListener("wheel", () => toOverviewHere(), { capture: true, passive: true });
@@ -1338,6 +1304,7 @@ function setTheme(day) {
   scene.background = new THREE.Color(g ? 0x9fb7cc : day ? 0xb9c7d3 : 0x0b1016);
   for (const p of roadPhotos) p.mesh.material.color.setScalar(day || g ? 1 : 0.5);     // the photos are daylight
   themeWorld(day);
+  setVehicleTheme(renderer, day);
   scene.fog = g ? null : new THREE.Fog(day ? 0xb9c7d3 : 0x0b1016, WHOLE_CITY ? 250 : 200, WHOLE_CITY ? 1400 : 900);
   scene.children.filter((o) => o.isLight).forEach((l) => scene.remove(l));
   scene.add(new THREE.HemisphereLight(day ? 0xffffff : 0xa9bedc, day ? 0x6b6457 : 0x262c35, day ? 2.4 : 2.0));
