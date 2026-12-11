@@ -177,3 +177,97 @@ Same scripts, three differences:
    Caddy can get a certificate for it.
 
 DigitalOcean bills a powered-off droplet in full. To stop paying, snapshot it and destroy it.
+
+## Oracle Cloud
+
+The production site runs on Oracle Cloud's Always Free tier: one Arm server with no public address, behind a network
+load balancer, with a private object storage bucket for the database copy, backups and the corridor 3D data.
+
+```
+browser ──TCP 80/443──▶ Network Load Balancer (public IP, visitor's address preserved)
+                              │
+                              ▼  private subnet, no public IP; SSH only through Oracle's Bastion service
+                        Ubuntu 24.04 arm64 server
+                          Caddy :443 (Let's Encrypt, security headers) ──▶ dashboard 127.0.0.1:8000
+                          Litestream ──────────────▶ bucket trafficbd-data/db/            (database, continuous)
+                          dhaka-traffic-backup.timer ─▶ trafficbd-data/backup/data/     (evidence, uploads, outbox; hourly)
+                          dhaka-traffic-corridor.timer ◀─ trafficbd-data/corridor/view/ (3D page data; laptop publishes)
+```
+
+- **TLS** ends on the server (Caddy), so the load balancer only passes TCP and certificates renew themselves. The
+  balancer keeps the visitor's IP address; Caddy replaces any `X-Forwarded-For` a visitor sends, so the dashboard's
+  rate limits see the real address (`TRUST_PROXY_HEADER=1`). The only proxy ever trusted is the old server during a
+  DNS move (`setup.sh --trust-proxy <ip>`; remove it afterwards with `--trust-proxy none`).
+- **Sandbox.** The dashboard and the jobs run as the login user under systemd with `NoNewPrivileges`,
+  `ProtectSystem=strict`, a read-only home except the data folder, `models/`, `runs/` and caches, no capabilities and a
+  private `/tmp` (setup.sh). The machine's own firewall opens 80/443 (Oracle's Ubuntu image rejects them otherwise).
+- **Object storage** is reached through its S3-compatible API with an access key that may use only this bucket. The
+  five `S3_*` settings live in `/etc/dhaka-traffic.env` (root-only) and, for publishing from the laptop, in
+  `~/.oci/trafficbd-s3.env` (chmod 600). Nothing prints them.
+- **Request budget.** Always Free includes 20 GB and 50,000 requests a month. Litestream ships changes at most every
+  5 minutes (so up to 5 minutes of changes can be lost with the server), compacts every 15 minutes and hourly, takes a
+  daily snapshot and keeps 3 days. The backup and the corridor pull work from manifests, so an idle hour costs at most
+  one request. Files over `BACKUP_MAX_FILE_MB` (default 300; raw uploads) are left out of the backup.
+- **Public landing map** uses OpenStreetMap: `LANDING_GOOGLE_MAP_LOADS` defaults to 0, so no Google key is handed to
+  visitors. Set a number only after restricting the browser key to the site in Google Cloud.
+
+### First deploy
+
+1. Create the network, server, load balancer, bucket and access key (`deploy/oracle/infra/`). It writes the
+   addresses to `~/.oci/trafficbd-state.json` and the S3 settings to `~/.oci/trafficbd-s3.env`.
+2. Copy the code and set the server up, with a temporary test name until DNS moves (the load balancer's IP with
+   dashes, at sslip.io):
+   ```bash
+   PUSH_SSH="<ssh command through the Bastion>" ./deploy/push.sh ubuntu@<private ip>
+   <ssh command> ubuntu@<private ip> bash dhaka-traffic/deploy/setup.sh trafficbd.me www.trafficbd.me --also <ip-with-dashes>.sslip.io
+   ```
+   Without `S3_*` settings yet, this sets up the site only, so no copy of an empty database reaches the bucket.
+3. Publish the corridor data from the laptop: `.venv/bin/python tools/corridor_publish.py`.
+4. Move the live data and switch over, one step at a time (`deploy/oracle/server/migrate_from_azure.sh`; the variables
+   are at its top): `preflight`, `maintenance`, `copy`, `verify` (row counts must match; it runs setup.sh again, which
+   now adds Litestream and the timers), `forward` (Azure sends every request to Oracle while DNS changes).
+5. Point the DNS records (`@` and `www`) at the load balancer's IP. Once `curl -sI https://trafficbd.me` shows Oracle
+   (Caddy has the certificate; `sudo systemctl reload caddy` asks again), stop forwarding later and drop the trusted
+   proxy: `setup.sh --trust-proxy none`.
+
+### Updating
+
+`PUSH_SSH="<ssh command>" ./deploy/push.sh ubuntu@<private ip>` (code), `tools/corridor_publish.py` (corridor data:
+the server pulls it within 6 hours, or at once with `sudo systemctl start dhaka-traffic-corridor`; push.sh starts that
+too).
+
+### Backups and the restore drill
+
+| What | Where | How often |
+|---|---|---|
+| Database | `db/` (Litestream) | every 5 minutes at most; daily snapshot, 3 days kept |
+| Evidence, uploads, outbox, videos, autozone, settings files | `backup/data/` | hourly; deletions follow, old versions stay in the bucket |
+| Corridor 3D data | `corridor/view/` | published from the laptop |
+
+The bucket keeps object versions, so an overwritten or deleted backup can be brought back until its lifecycle rule
+removes the old version.
+
+**Restore drill** (do it once after setting up, and after changing the Litestream settings):
+
+```bash
+# on the server: restore the database from the bucket into a scratch file and compare with the live one
+sudo bash -c 'set -a; . /etc/dhaka-traffic.env; set +a; litestream restore -config /etc/dhaka-traffic-litestream.yml -o /tmp/drill.db "$TRAFFIC_DATA_DIR/surveillance.db"'
+sqlite3 /tmp/drill.db 'PRAGMA integrity_check; SELECT COUNT(*) FROM users;'
+sqlite3 ~/dhaka-traffic-data/surveillance.db 'SELECT COUNT(*) FROM users;'
+sudo rm /tmp/drill.db
+```
+
+**A lost or rebuilt server** comes back with its data: run setup.sh with the `S3_*` settings in place, and the
+dashboard's start (`deploy/db_restore.sh`) restores the newest database copy before anything else. It refuses to start
+on an empty database while a copy exists but cannot be read. Then bring the files back:
+
+```bash
+sudo bash -c 'set -a; . /etc/dhaka-traffic.env; set +a; runuser -u "$SUDO_USER" -- \
+    "/home/$SUDO_USER/dhaka-traffic/.venv/bin/python" "/home/$SUDO_USER/dhaka-traffic/tools/objstore_sync.py" restore-data'
+```
+
+### Rollback
+
+Until DNS has moved and settled, `migrate_from_azure.sh rollback` makes the Azure server serve the site itself again
+(its saved Caddyfile, its dashboard started) and DNS goes back to `20.192.1.183`. Anything written on Oracle since the
+copy is not on Azure. After the move, keep the Azure VM stopped (not deleted) for a week as a fallback.

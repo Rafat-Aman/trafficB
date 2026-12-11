@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Copy the corridor 3D page's data to the server (docs/CORRIDOR.md). Run ON YOUR LAPTOP after `tools/corridor.py build`
+# Copy the corridor 3D page's data straight to a server over SSH (docs/CORRIDOR.md). With object storage (the Oracle
+# setup, deploy/README.md "Oracle Cloud") use instead:  .venv/bin/python tools/corridor_publish.py   (the server pulls
+# it from the bucket). Run ON YOUR LAPTOP after `tools/corridor.py build`
 # and after ./deploy/push.sh has put the code there:
 #
 #   ./deploy/push_corridor.sh azureuser@trafficbd.me [dataset11december/corridor/view]
@@ -16,8 +18,10 @@ if [[ -z "$HOST" || ! -f "$VIEW/scene.json" || ! -f "$VIEW/vehicles.json" ]]; th
     exit 2
 fi
 cd "$(dirname "$0")/.."
-ssh "$HOST" "mkdir -p '$DATA_DIR/corridor/view'"
-rsync -az --delete --info=progress2 --chmod=D750,F640 \
+SSH="${PUSH_SSH:-ssh}"
+run_ssh() { eval "$SSH \"\$@\""; }      # PUSH_SSH may hold quoted options (a ProxyCommand)
+run_ssh "$HOST" "mkdir -p '$DATA_DIR/corridor/view'"
+rsync -az --delete --info=progress2 --chmod=D750,F640 -e "$SSH" \
     --exclude=check.html --exclude='accuracy_*.json' --exclude=links.json \
     "$VIEW/" "$HOST:$DATA_DIR/corridor/view/"
 echo "corridor data on $HOST:$DATA_DIR/corridor/view/ - open https://trafficbd.me/#/corridor (staff sign-in)"

@@ -150,7 +150,18 @@ class ProtectedApiTests(ServerScratch):
         self.assertEqual(api_map.landing_loads(self.store, june), 3)          # refused loads are not counted
         self.assertEqual(api_map.count_landing_load(self.store, 3, july), 1)  # a new month starts again
         self.assertEqual(api_map.landing_cap({"LANDING_GOOGLE_MAP_LOADS": "250"}), 250)
-        self.assertEqual(api_map.landing_cap({}), api_map.LANDING_CAP_DEFAULT)
+        self.assertEqual(api_map.landing_cap({}), 0)
+        self.assertEqual(api_map.landing_cap({"LANDING_GOOGLE_MAP_LOADS": "lots"}), 0)
+
+    def test_the_public_landing_map_hands_out_no_google_key_unless_turned_on(self):
+        from surveillance import api_map
+        api_map.ensure_schema(self.store)
+        key = {"GOOGLE_MAPS_BROWSER_KEY": "AIza" + "x" * 35}
+        self.assertIsNone(api_map.landing_google_key(self.store, key))                 # default: OpenStreetMap
+        self.assertIsNone(api_map.landing_google_key(self.store, {**key, "LANDING_GOOGLE_MAP_LOADS": "0"}))
+        on = {**key, "LANDING_GOOGLE_MAP_LOADS": "2"}
+        self.assertEqual([api_map.landing_google_key(self.store, on) for _ in range(3)], [key["GOOGLE_MAPS_BROWSER_KEY"]] * 2 + [None])
+        self.assertIsNone(api_map.landing_google_key(self.store, {"LANDING_GOOGLE_MAP_LOADS": "5"}))   # no key set
 
     def test_signed_in_answers_are_not_cached_either(self):
         hdrs = self.call("GET", "/api/violations", self.ctrl)[1]

@@ -10,6 +10,8 @@
 # drafts, .claude/ and archives (*.zip, *.tar). The corridor page's data goes separately: deploy/push_corridor.sh.
 #
 # The first time, follow with:  ssh <host> bash dhaka-traffic/deploy/setup.sh <host name>
+# A server without a public IP (Oracle, behind its load balancer): set PUSH_SSH to the ssh command that reaches it,
+# e.g.  PUSH_SSH="ssh -o ProxyCommand=..." ./deploy/push.sh ubuntu@10.0.1.10
 # After that, this script alone updates the code (and Python packages, if requirements.txt changed) and restarts.
 set -euo pipefail
 
@@ -25,7 +27,9 @@ cd "$(dirname "$0")/.."
 # *.mlpackage: CoreML only predicts on macOS, and find_helmet_model() picks helmet_cls.mlpackage over helmet_cls.pt
 # whenever it exists, so on Linux V6 would fail on every crop. Without it the server uses the .pt.
 # --chmod: this checkout sits on an NTFS mount where every file reads as 777; do not carry that over.
-rsync -az --delete --info=progress2 --chmod=D755,F644 \
+SSH="${PUSH_SSH:-ssh}"
+run_ssh() { eval "$SSH \"\$@\""; }      # PUSH_SSH may hold quoted options (a ProxyCommand)
+rsync -az --delete --info=progress2 --chmod=D755,F644 -e "$SSH" \
     --exclude=/.git/ --exclude=/.venv/ --exclude=__pycache__/ --exclude=.pytest_cache/ \
     --exclude=/data/ --exclude=/videos/ --exclude=/runs/ --exclude=/vendor/ --exclude=/API \
     --exclude=/Dataset02/ --exclude=/dataset11december/ --exclude=/mapAPI \
@@ -36,12 +40,16 @@ rsync -az --delete --info=progress2 --chmod=D755,F644 \
     --exclude=.env --exclude=.DS_Store --exclude=/ADMIN_PASSWORD \
     ./ "$HOST:dhaka-traffic/"
 
-ssh "$HOST" 'set -e
+run_ssh "$HOST" 'set -e
 cd ~/dhaka-traffic
 chmod +x start.sh tools/*.sh deploy/*.sh 2>/dev/null || true
 if [ -f /etc/systemd/system/dhaka-traffic.service ] && [ -x .venv/bin/pip ]; then
     .venv/bin/pip install -q -r requirements.txt
     sudo systemctl restart dhaka-traffic
+    # with object storage set up: pick up newly published corridor data too (tools/corridor_publish.py)
+    if [ -f /etc/systemd/system/dhaka-traffic-corridor.service ]; then
+        sudo systemctl start --no-block dhaka-traffic-corridor
+    fi
     echo "Code updated, dashboard restarting (about a minute until it answers)."
 else
     echo "Code copied. First time on this server? Run:"

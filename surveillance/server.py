@@ -261,8 +261,8 @@ def camera_view(cam):
 # a route added later is protected until someone deliberately lists it here.
 PUBLIC_API = {"/api/login", "/api/login/code", "/api/login/verify", "/api/logout", "/api/me",
               "/api/login/options", "/api/login/google",
-              # The landing map: camera places and the map provider only (no vehicles, plates or pictures). Google is
-              # offered while the month's landing loads stay under LANDING_GOOGLE_MAP_LOADS, then OpenStreetMap.
+              # The landing map: camera places and the map provider only (no vehicles, plates or pictures). OpenStreetMap
+              # unless LANDING_GOOGLE_MAP_LOADS > 0 (then Google until that many loads this month).
               "/api/landing/sites", "/api/landing/map-config",
               # SSLCommerz's browser returns and its server-to-server IPN carry no session. They never trust
               # their parameters: a payment counts only after SSLCommerz's validation API confirms it.

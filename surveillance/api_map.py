@@ -102,7 +102,10 @@ def browser_key(store, env=None) -> Optional[str]:
 
 
 LANDING_CAP_ENV = "LANDING_GOOGLE_MAP_LOADS"
-LANDING_CAP_DEFAULT = 1000      # Google map loads per calendar month the landing page may use; then it shows OSM
+# Google map loads per calendar month the PUBLIC landing page may use; then it shows OpenStreetMap. 0 (the default) =
+# OpenStreetMap only: the landing page is public, so its Google key goes to every visitor. Turn it on (a number > 0)
+# only after restricting the browser key to this site's addresses in Google Cloud.
+LANDING_CAP_DEFAULT = 0
 
 
 def landing_cap(env=None) -> int:
@@ -129,6 +132,16 @@ def count_landing_load(store, cap: int, now: Optional[datetime] = None) -> Optio
                          (k, str(n + 1), time.time(), "landing"))
         store.db.commit()
     return n + 1
+
+
+def landing_google_key(store, env=None) -> Optional[str]:
+    """The browser key for the public landing map, or None (OpenStreetMap): None unless LANDING_GOOGLE_MAP_LOADS > 0, a
+    browser key is set, and this month's counted loads are under that number."""
+    cap = landing_cap(env)
+    key = browser_key(store, env) if cap > 0 else None
+    if not key:
+        return None
+    return key if count_landing_load(store, cap) is not None else None
 
 
 def landing_loads(store, now: Optional[datetime] = None) -> int:
@@ -360,13 +373,11 @@ def make_router(store, current_user, require, controller: str = "controller", ad
                 "merged": now_gid != gid, "merged_from": [topo_mod.display_id(g) for g in topo_mod.merged_from(store, now_gid)],
                 "sightings": len(store.tracklets(global_id=now_gid))}
 
-    # ---- the public landing map: Google while this month's map loads stay under the free amount, then OpenStreetMap
+    # ---- the public landing map: OpenStreetMap, or Google while LANDING_GOOGLE_MAP_LOADS allows (off by default)
     @router.get("/api/landing/map-config")
     def landing_map_config():
-        key = browser_key(store, env)
-        n = count_landing_load(store, landing_cap(env)) if key else None
-        google = n is not None
-        return {"provider": "google" if google else "osm", "google_browser_key": key if google else None,
+        key = landing_google_key(store, env)
+        return {"provider": "google" if key else "osm", "google_browser_key": key,
                 "osm": OSM_TILES, "centre": list(DHAKA_CENTRE), "zoom": 13}
 
     # ---- provider config
