@@ -64,10 +64,6 @@
     alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.3"/></svg>',
     gauge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.5 17a8.5 8.5 0 1115 0"/><path d="M12 13l4-4"/></svg>',
     trail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 010 6H9a3 3 0 000 6h6.8"/></svg>',
-    plate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><path d="M6.5 12h3M12 12h5.5"/></svg>',
-    queue: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
-    scale: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M6 21h12M5 7h14M5 7l-3 6a3 3 0 006 0zM19 7l-3 6a3 3 0 006 0z"/></svg>',
-    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
     chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>',
   };
   for (const k in ICON) ICON[k] = ICON[k].replace("<svg", '<svg aria-hidden="true" focusable="false"');
@@ -674,18 +670,38 @@
         <li class="${cls}"><span class="trail-name">${esc(name)}${note ? `<small title="${esc(note)}">${esc(note)}</small>` : ""}</span>
           <span class="pill ${cls}">${esc(label)}</span></li>`).join("")}</ol>`;
   }
-  function metric(icon, tone, label, valueHtml, sub, href) {
+
+  // ---- the numbers beside the map: the corridor (vehicles, journeys, plates) and the enforcement queue
+  const nf = (n) => (n === null || n === undefined ? "–" : Number(n).toLocaleString("en-GB"));
+  function stat(label, value, sub, href, id) {
     const tag = href ? "a" : "div";
-    return `<${tag} class="metric"${href ? ` href="${href}"` : ""}><span class="metric-ic ${tone}">${icon}</span>
-      <span class="metric-txt"><span class="metric-label">${label}</span><span class="metric-val">${valueHtml}${sub ? `<small>${sub}</small>` : ""}</span></span></${tag}>`;
+    return `<${tag} class="stat"${href ? ` href="${href}"` : ""}><span class="stat-label">${label}</span>
+      <b class="stat-val"${id ? ` id="${id}"` : ""}>${value}</b>${sub ? `<span class="stat-sub">${sub}</span>` : ""}</${tag}>`;
+  }
+  function corridorTiles(c) {
+    if (!c || !c.available) return "";
+    const day = c.recorded && c.recorded.start ? new Date(c.recorded.start).toLocaleDateString("en-GB", { timeZone: "Asia/Dhaka", day: "numeric", month: "short", year: "numeric" }) : "";
+    const span = c.recorded && c.recorded.start ? `${c.recorded.start.slice(11, 16)}–${c.recorded.end.slice(11, 16)}` : "";
+    const legs = c.journeys.filter((j) => j.adjacent).slice(0, 2);
+    const three = c.seen_by[String(c.cameras.length)] || 0;
+    const top = Object.entries(c.classes || {}).filter(([k]) => k !== "?").sort((a, b) => b[1] - a[1]);
+    return `<div class="stat-group"><div class="stat-head"><h2>Corridor</h2><span class="muted small">${esc(c.cameras.map((x) => x.name).join(" → "))} · ${esc(day)}, ${esc(span)}</span></div>
+      <div class="stat-grid">
+        ${stat("Vehicles tracked", nf(c.vehicles), `${nf(c.sightings)} sightings at ${c.cameras.length} footbridges`, "#/passed")}
+        ${stat("Followed across cameras", nf(c.followed), `${nf(three)} at all ${c.cameras.length} · ${nf(c.links)} links`, "#/corridor?panel=journeys")}
+        ${legs.map((j) => stat(`${esc(j.from_name)} → ${esc(j.to_name)}`, `${Math.round(j.travel_s)}<small>s</small>`,
+            `median ${j.kmh.toFixed(1)} km/h · ${nf(j.vehicles)} vehicles`, "#/corridor?panel=journeys")).join("")}
+        ${stat("Plates read", nf(c.plates), `${c.vehicles ? Math.round((100 * c.plates) / c.vehicles) : 0}% of the vehicles`, "#/passed")}
+        ${top.length ? stat("Most seen", esc(top[0][0]), top.slice(0, 3).map(([k, n]) => `${esc(k)} ${nf(n)}`).join(" · "), "#/passed") : ""}
+      </div></div>`;
   }
 
   async function pageDashboard(main) {
     if (!signedIn()) return pageDashboardVisitor(main);
-    const [cams, recent, today, week, all, disp] = await Promise.all([
+    const [cams, recent, today, week, all, disp, corridor] = await Promise.all([
       api("/api/cameras"), api("/api/violations?limit=40"), api("/api/stats?days=1&basis=detected"),
       api("/api/stats?days=7&basis=detected"), api("/api/stats?days=36500&include_rejected=true"),
-      api("/api/disputes?status=open&limit=1").catch(() => ({ open: 0 }))]);
+      api("/api/disputes?status=open&limit=1").catch(() => ({ open: 0 })), api("/api/corridor/summary").catch(() => null)]);
     const gpu = gpuMode();
     const byStatus = Object.fromEntries(all.by_status.map((r) => [r.status, r.n]));
     const reviewed = (byStatus.confirmed || 0) + (byStatus.rejected || 0);
@@ -726,7 +742,22 @@
       : `<div class="card empty">${ICON.cam}<br>No cameras yet.${isAdmin() ? `<br><br><a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add a camera or video</a>` : "<br>An administrator adds them."}</div>`;
 
     main.innerHTML = `
-      <section class="landing" id="landing" aria-label="Cameras on the map"></section>
+      <div class="dash-top">
+        <section class="landing" id="landing" aria-label="Cameras on the map"></section>
+        <section class="dash-stats" aria-label="Key numbers">
+          ${corridorTiles(corridor)}
+          <div class="stat-group"><div class="stat-head"><h2>Enforcement</h2><span class="muted small">cases from every camera and video</span></div>
+            <div class="stat-grid">
+              ${stat("Waiting for review", `<span id="k-pending">${nf(byStatus.pending || 0)}</span>`, "cases", "#/review")}
+              ${stat("Detected, last 24 h", `<span id="k-today2">${nf(todayN)}</span>`, "cases")}
+              ${stat("Confirmed by police", precision, `${nf(reviewed)} reviewed`, "#/stats")}
+              ${stat("Open disputes", nf(disp.open || 0), "", "#/disputes")}
+              ${gpu ? stat("Videos analysed", nf(cams.length), "on the GPU service", "#/cameras")
+                : stat("Cameras running", `<span id="k-running">0</span><small>/ ${cams.length}</small>`, "", "#/cameras")}
+              ${stat("Plates on cases", `${plates}<small>/ ${recent.items.length}</small>`, "read, latest cases")}
+            </div></div>
+        </section>
+      </div>
       <div class="dash">
         <section class="place" aria-label="Selected camera">
           ${cams.length ? `
@@ -743,10 +774,6 @@
           <div class="place-view" id="place-view"></div>`
           : `<div class="place-head"><div class="cam-pick static"><b>No cameras yet</b></div></div>
              <p class="muted small place-note">${isAdmin() ? `Add a recorded video or a live camera to start. <a href="#/cameras?add=1">Add camera</a>` : "An administrator adds the cameras."}</p>`}
-          <div class="place-map">
-            <div id="dash-map" class="dash-map" role="region" aria-label="Map of camera positions in Dhaka"></div>
-            <div class="map-note" id="map-note" hidden></div>
-          </div>
         </section>
 
         <div class="dash-main">
@@ -780,17 +807,6 @@
               </article>
               <article class="ins-card" id="case-card">${caseCard(latest)}</article>
               <article class="ins-card" id="trail-card">${trailCard(latest)}</article>
-            </div>
-
-            <div class="sec-head"><h2>Key metrics</h2></div>
-            <div class="metrics">
-              ${gpu ? metric(ICON.cam, "blue", "Videos analysed", `${cams.length}`, "", "#/cameras")
-                : metric(ICON.cam, "blue", "Cameras running", `<span id="k-running">0</span>`, `/ ${cams.length}`, "#/cameras")}
-              ${metric(ICON.alert, "red", "Detected, last 24 h", `<span id="k-today2">${todayN}</span>`, "cases")}
-              ${metric(ICON.queue, "amber", "Waiting for review", `<span id="k-pending">${byStatus.pending || 0}</span>`, "cases", "#/review")}
-              ${metric(ICON.plate, "green", "Plates read", `${plates}`, `/ ${recent.items.length} latest`)}
-              ${metric(ICON.shield, "green", "Confirmed by police", `${precision}`, `${reviewed} reviewed`)}
-              ${metric(ICON.scale, "violet", "Open disputes", `${disp.open || 0}`, "", "#/disputes")}
             </div>
 
             <div class="sec-head"><h2>By rule</h2><span class="muted small">all time, and today</span></div>
@@ -872,7 +888,7 @@
         $("#spd-now").textContent = "–";
         $("#spd-facts").innerHTML = "";
         if (!samples.length) {
-          box.innerHTML = `<div class="ins-empty">${esc(gpu ? "Speeds from GPU runs are on the camera map and the Statistics page."
+          box.innerHTML = `<div class="ins-empty">${esc(gpu ? "Speeds measured in the corridor's videos are in the 3D corridor (Stats); a GPU run's own speeds are in its report."
             : (t && t.message) || "The camera is not running.")} ${gpu ? "" : "Start it from the camera panel to see the speed here."}</div>`;
         }
         return;
@@ -890,8 +906,7 @@
         label: "Mean road speed over the last minutes", describe: (i, v) => (v === null ? "no vehicle measured" : `${v} km/h`) });
     }
 
-    // ---- left panel: the selected camera, its live view and the map
-    let mapApi = null;
+    // ---- left panel: the selected camera and its live view (where it stands is on the map above)
     function drawPlace() {
       const cam = camOf(sel);
       if (!cam) return;
@@ -904,12 +919,6 @@
         <div class="place-act"><span class="row" data-cam-btns="${cam.id}" data-state="">${camButtons(cam, st)}</span>
           <span class="spacer"></span><a class="small" href="#/camera/${cam.id}">Camera page</a></div>
         <div class="small muted place-stats" data-cam-stats="${cam.id}">${esc(camStatsText(cam, st))}</div>`;
-      if (mapApi) {
-        mapApi.select(cam.id);
-        const note = $("#map-note");
-        note.hidden = mapApi.isPlaced(cam.id);
-        note.innerHTML = `${esc(cam.name)} is not on the map yet. ${isAdmin() ? '<a href="#/map">Place it on the camera map</a>' : "An administrator can place it on the camera map."}`;
-      }
     }
     if (cams.length) {
       drawPlace();
@@ -923,19 +932,13 @@
       };
     }
     drawSpeed(null);
-    if (window.Landing) window.Landing.mount($("#landing"), { signedIn: true });
-    window.Dash.miniMap($("#dash-map"), api, { selected: sel, onSelect: (id) => {
+    // the map: the corridor's cameras, and this site's cameras where an administrator placed them; tapping one of
+    // those shows it in the panel on the left
+    if (window.Landing) window.Landing.mount($("#landing"), { signedIn: true, onCamera: (id) => {
       if (!camOf(id)) return;
       $("#cam-pick").value = id; $("#cam-pick").dispatchEvent(new Event("change"));
-    } }).then((m) => {
-      if (!$("#dash-map")) { m.destroy(); return; }        // left the page while the map loaded
-      mapApi = m;
-      onLeave(() => m.destroy());
-      if (cams.length) drawPlace();
-    }).catch((e) => {
-      const box = $("#dash-map");
-      if (box) box.innerHTML = `<div class="ins-empty">The map could not load: ${esc(e.message)}. <a href="#/map">Open the camera map</a></div>`;
-    });
+      $(".place").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } }).then((m) => { if ($("#landing")) onLeave(() => m.destroy()); else m.destroy(); });
 
     showTab(tab);
 

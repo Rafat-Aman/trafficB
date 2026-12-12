@@ -7,6 +7,8 @@
                                    admin; the /api/ guard in server.py already answers 401 to a visitor and 403 to a
                                    driver). Videos answer byte ranges (Starlette's FileResponse), so the page can seek.
 
+    GET /api/corridor/summary      the numbers the dashboard shows (corridor_summary below): vehicles, sightings, links,
+                                   journeys between the cameras (median time and speed), plates read. Staff only.
     GET /api/landing/sites         PUBLIC: where the corridor's cameras stand, the road they cover and when they
                                    recorded (landing_sites below). No vehicles, plates or pictures: those stay above.
 
@@ -90,6 +92,32 @@ def landing_sites(scene: dict) -> dict:
                                                     "start": clock(best[0]), "end": clock(best[1])}}
 
 
+def corridor_summary(scene: dict, vehicles: list, stats: dict) -> dict:
+    """The corridor in a few numbers, for the dashboard's tiles: no plates, no vehicle ids, nothing per vehicle."""
+    from collections import Counter
+    names = {c["id"]: c.get("name") or c["id"] for c in scene.get("cameras", [])}
+    order = [c["id"] for c in scene.get("cameras", [])]
+    seen_at = Counter(cam for v in vehicles for cam in v.get("seen", []))
+    by_n = Counter(len(v.get("seen", [])) for v in vehicles)
+    journeys = []
+    for key, j in (stats.get("journeys") or {}).items():
+        a, _, b = key.partition("->")
+        journeys.append({"from": a, "to": b, "from_name": names.get(a, a), "to_name": names.get(b, b), "vehicles": j.get("n", 0),
+                         "travel_s": (j.get("travel_s") or {}).get("median"), "kmh": (j.get("kmh") or {}).get("median"),
+                         "kmh_p15": (j.get("kmh") or {}).get("p15"), "kmh_p85": (j.get("kmh") or {}).get("p85"),
+                         "adjacent": order.index(b) - order.index(a) == 1 if a in order and b in order else False})
+    journeys.sort(key=lambda j: (not j["adjacent"], order.index(j["from"]) if j["from"] in order else 99))
+    sites = landing_sites(scene)
+    return {"available": True, "title": scene.get("title") or "", "vehicles": len(vehicles),
+            "sightings": sum(seen_at.values()), "cameras": [{"id": c, "name": names[c], "vehicles": seen_at.get(c, 0)} for c in order],
+            "seen_by": {str(k): by_n.get(k, 0) for k in range(1, len(order) + 1)},
+            "followed": sum(n for k, n in by_n.items() if k > 1), "links": (stats.get("matching") or {}).get("links"),
+            "plates": sum(1 for v in vehicles if v.get("plate")), "classes": dict(Counter(v.get("cls") or "?" for v in vehicles).most_common(6)),
+            "journeys": journeys, "all_three": sites.get("all_three"),
+            "recorded": {"start": min((r["start"] for c in sites["cameras"] for r in c["recordings"]), default=None),
+                         "end": max((r["end"] for c in sites["cameras"] for r in c["recordings"]), default=None)}}
+
+
 def make_router(current_user, require, controller="controller", admin="admin", data_dir=None, web_dir=None):
     router = APIRouter()
     staff = require(controller)
@@ -113,6 +141,19 @@ def make_router(current_user, require, controller="controller", admin="admin", d
         if cache.get("key") != key:
             cache.update(key=key, value=landing_sites(json.loads(f.read_text())))
         return cache["value"]
+
+    summary_cache = {}
+
+    @router.get("/api/corridor/summary")
+    def summary(user=Depends(staff)):
+        files = [base / n for n in ("scene.json", "vehicles.json", "stats.json")]
+        if not all(f.is_file() for f in files):
+            return {"available": False}
+        key = tuple(f.stat().st_mtime_ns for f in files)
+        if summary_cache.get("key") != key:            # vehicles.json is ~11 MB: read once per build, not per visit
+            scene, veh, st = (json.loads(f.read_text()) for f in files)
+            summary_cache.update(key=key, value=corridor_summary(scene, veh.get("vehicles", []), st))
+        return summary_cache["value"]
 
     @router.get("/api/corridor/{rel:path}")
     def corridor_file(rel: str, user=Depends(staff)):
