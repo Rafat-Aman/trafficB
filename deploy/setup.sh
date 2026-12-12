@@ -274,6 +274,28 @@ if [[ -f /etc/systemd/system/dhaka-traffic-litestream.service || -f "$LS_CONF" ]
     sudo systemctl daemon-reload
 fi
 
+step "SSH: keys only, no forwarding of X11 or agents, 3 tries per connection"
+# A drop-in read before the image's own (sshd keeps the first value it reads). TCP forwarding stays on: VS Code's
+# Remote-SSH needs it, and only someone holding a key can use it.
+SSHD_DROPIN=/etc/ssh/sshd_config.d/10-dhaka-traffic.conf
+sudo tee "$SSHD_DROPIN.new" >/dev/null <<'EOF'
+# deploy/setup.sh
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+X11Forwarding no
+AllowAgentForwarding no
+MaxAuthTries 3
+EOF
+sudo mv "$SSHD_DROPIN.new" "$SSHD_DROPIN"
+if sudo sshd -t; then
+    sudo systemctl reload ssh 2>/dev/null || sudo systemctl reload sshd 2>/dev/null || true
+else
+    echo "sshd refused the hardening drop-in: removed, SSH left as it was" >&2
+    sudo rm -f "$SSHD_DROPIN"
+fi
+mkdir -p -m 700 "$DATA/.config" "$DATA/.cache"
+
 step "Service"
 RESTORE=""
 [[ $S3_READY == 1 ]] && RESTORE="ExecStartPre=$APP/deploy/db_restore.sh"
@@ -294,7 +316,11 @@ RestartSec=5
 # Analysis can take every core; keep SSH and Caddy responsive.
 Nice=5
 # Writes only its data, the model exports next to the weights, and its own caches.
-ReadWritePaths=$DATA $APP/models $APP/runs -$HOME/.config -$HOME/.cache
+# Its settings and caches live in the data folder: the home folder (and so ~/.config/systemd, ~/.ssh) stays
+# read-only to it, so code running inside the dashboard cannot leave anything that starts outside the sandbox.
+Environment=XDG_CONFIG_HOME=$DATA/.config XDG_CACHE_HOME=$DATA/.cache YOLO_CONFIG_DIR=$DATA/.config/Ultralytics
+Environment=MPLCONFIGDIR=$DATA/.cache/matplotlib TORCH_HOME=$DATA/.cache/torch HF_HOME=$DATA/.cache/huggingface
+ReadWritePaths=$DATA $APP/models $APP/runs
 $SANDBOX
 
 [Install]

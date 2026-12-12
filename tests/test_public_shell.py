@@ -133,6 +133,17 @@ class ProtectedApiTests(ServerScratch):
         self.assertEqual((status, body), (200, b'{"signed_in":false}'))
         self.assertEqual(hdrs.get("cache-control"), "no-store")
 
+    def test_no_published_api_description(self):
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            self.assertEqual(self.call("GET", path)[0], 404, path)
+
+    def test_a_path_with_a_control_character_is_refused_not_routed(self):
+        # request.url.path drops tab / CR / LF: "/api/m\ne" would have looked like the public /api/me to the guard
+        for path in ("/api/m\ne", "/api/m\te", "/api/m\re", "/api/violations\n", "/api/\x7fme"):
+            status, hdrs, _ = self.call("GET", path)
+            self.assertEqual(status, 400, repr(path))
+            self.assertEqual(hdrs.get("cache-control"), "no-store", repr(path))
+
     def test_the_landing_map_is_public_but_holds_no_vehicles(self):
         for path in ("/api/landing/sites", "/api/landing/map-config"):
             status, hdrs, body = self.call("GET", path)

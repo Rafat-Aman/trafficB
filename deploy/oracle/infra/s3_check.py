@@ -86,14 +86,7 @@ def main():
 
     def delete():
         s3.delete_object(Bucket=bucket, Key=key)
-        # the bucket keeps versions: remove this test object's versions and delete marker too
-        n = 0
-        for v in s3.list_object_versions(Bucket=bucket, Prefix=key).get("Versions", []) + \
-                s3.list_object_versions(Bucket=bucket, Prefix=key).get("DeleteMarkers", []):
-            if v["Key"] == key:
-                s3.delete_object(Bucket=bucket, Key=key, VersionId=v["VersionId"])
-                n += 1
-        return f"deleted, {n} version(s) and markers removed"
+        return "deleted (a delete marker; the bucket's lifecycle rule removes the old version after 30 days)"
     check("delete", delete)
 
     if a.other:

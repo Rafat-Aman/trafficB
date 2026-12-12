@@ -328,7 +328,7 @@ policy() {   # policy <name> <description> <statements-json>
         id="$(retry 3 15 q iam policy create --compartment-id "$COMP" --name "$1" --description "$2" --statements "$3" --freeform-tags "$TAGS" --query data.id)"
     elif [[ "$(oci iam policy get --policy-id "$id" | jq -cS '.data.statements | sort')" != "$(jq -cS 'sort' <<<"$3")" ]]; then
         log "resetting statements of policy $1"
-        oci iam policy update --policy-id "$id" --statements "$3" --force >/dev/null
+        oci iam policy update --policy-id "$id" --statements "$3" --version-date "" --description "$2" --force >/dev/null   # the CLI wants both
     fi
     printf '%s' "$id"
 }
@@ -363,8 +363,9 @@ caps="$(oci iam user get --user-id "$SUSER" | jq -c '.data.capabilities | [."can
 [[ "$caps" == '[false,false,false,true]' ]] || die "user capabilities read-back: $caps"
 nkeys="$(q iam user api-key list --user-id "$SUSER" --query 'length(data)')"   # the CLI prints nothing for an empty list
 [[ "${nkeys:-0}" == 0 ]] || die "$USER_NAME has $nkeys API signing key(s)"
-POL_ST="$(policy trafficbd-storage-policy "Group $GROUP_NAME: bucket $BUCKET only" \
-    "[\"Allow group $GROUP_NAME to read buckets in compartment $COMP_NAME where target.bucket.name='$BUCKET'\",\"Allow group $GROUP_NAME to manage objects in compartment $COMP_NAME where target.bucket.name='$BUCKET'\"]")"
+# objects only, and no OBJECT_VERSION_DELETE: a deletion leaves a delete marker, the versions stay for 30 days
+POL_ST="$(policy trafficbd-storage-policy "Group $GROUP_NAME: bucket $BUCKET only, no version deletes" \
+    "[\"Allow group $GROUP_NAME to read buckets in compartment $COMP_NAME where target.bucket.name='$BUCKET'\",\"Allow group $GROUP_NAME to {OBJECT_INSPECT, OBJECT_READ, OBJECT_CREATE, OBJECT_OVERWRITE, OBJECT_DELETE} in compartment $COMP_NAME where target.bucket.name='$BUCKET'\"]")"
 log "user $USER_NAME ok: in $GROUP_NAME, customer secret keys only, policy limited to bucket $BUCKET"
 
 # the S3 key: kept only in $S3ENV (0600); a new one is made only when that file is missing or its key no longer exists

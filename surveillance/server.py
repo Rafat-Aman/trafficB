@@ -188,7 +188,8 @@ async def lifespan(_app):
     await asyncio.to_thread(manager.stop_all)
 
 
-app = FastAPI(title="Dhaka Traffic Surveillance", lifespan=lifespan)
+# No /docs, /redoc or /openapi.json: the API description (every route, admin ones included) is not published.
+app = FastAPI(title="Dhaka Traffic Surveillance", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 def cam_or_404(cid):
@@ -282,7 +283,11 @@ async def guard(request: Request, call_next):
     # Only /api/ is guarded here. Everything else decides for itself: /media/* and /notice/* check the session
     # in their own dependency, and /m/* is open on purpose - its credential is the signature in the URL, and a
     # driver's <img> and <video> tags could not send anything else.
-    path = request.url.path
+    # The path the router matches (request.url.path drops tab / CR / LF, so it can differ from what is routed).
+    # A path with a control character is refused outright: no route has one.
+    path = request.scope.get("path", "")
+    if any(ord(c) < 32 or ord(c) == 127 for c in path):
+        return _no_store(JSONResponse({"detail": "Bad request"}, status_code=400))
     if path.startswith("/static/"):
         # Scripts and styles: the browser asks each time whether its copy is still current (a 304 when it is), so a
         # deploy reaches everyone at once instead of whenever the browser's own guess about freshness runs out.
@@ -291,7 +296,7 @@ async def guard(request: Request, call_next):
         return response
     if not path.startswith("/api/"):
         return await call_next(request)
-    if path in PUBLIC_API or GPU_SIGNED.match(path):
+    if path in PUBLIC_API or GPU_SIGNED.fullmatch(path):
         return _no_store(await call_next(request))
     user = sessions.resolve(request.cookies.get(auth_mod.SESSION_COOKIE))
     if user is None:

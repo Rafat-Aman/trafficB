@@ -30,7 +30,7 @@ cd "$(dirname "$0")/.."
 SSH="${PUSH_SSH:-ssh}"
 run_ssh() { eval "$SSH \"\$@\""; }      # PUSH_SSH may hold quoted options (a ProxyCommand)
 rsync -az --delete --info=progress2 --chmod=D755,F644 -e "$SSH" \
-    --exclude=/.git/ --exclude=/.venv/ --exclude=__pycache__/ --exclude=.pytest_cache/ \
+    --exclude=/.git --exclude=/.vscode/ --exclude=/.idea/ --exclude=/.venv/ --exclude=__pycache__/ --exclude=.pytest_cache/ \
     --exclude=/data/ --exclude=/videos/ --exclude=/runs/ --exclude=/vendor/ --exclude=/API \
     --exclude=/Dataset02/ --exclude=/dataset11december/ --exclude=/mapAPI \
     --exclude=/publications/ --exclude=/.claude/ --exclude='*.zip' --exclude='*.tar' \
