@@ -64,6 +64,24 @@ MIN_VEHICLE_PX = 100               # theirs: a vehicle narrower than this has no
 READ_CROPS, GIVE_UP_AFTER = 10, 8  # theirs: the 10 largest views; stop at 8 when none of them shows a plate
 
 
+# Imported demo rows (corridor, field tests) are kept whole for the demo and all expire together on one date:
+# 60 days after 2026-12-12, i.e. 2027-02-10 00:00 Dhaka time (UTC+6). PASSED_IMPORT_EXPIRES (YYYY-MM-DD, Dhaka)
+# moves it; an empty or bad value keeps the default.
+DEFAULT_IMPORT_EXPIRES = "2027-02-10"
+
+
+def import_expires_at() -> float:
+    """Unix time at which imported rows expire (midnight Dhaka time of PASSED_IMPORT_EXPIRES)."""
+    import datetime as _dt
+    raw = (os.environ.get("PASSED_IMPORT_EXPIRES") or "").strip() or DEFAULT_IMPORT_EXPIRES
+    try:
+        d = _dt.date.fromisoformat(raw)
+    except ValueError:
+        d = _dt.date.fromisoformat(DEFAULT_IMPORT_EXPIRES)
+    tz = _dt.timezone(_dt.timedelta(hours=6))
+    return _dt.datetime(d.year, d.month, d.day, tzinfo=tz).timestamp()
+
+
 def retention_days() -> float:
     """PASSED_RETENTION_DAYS from the environment (default 30); a bad value falls back to the default."""
     try:
@@ -494,15 +512,22 @@ def purge(store, data_dir, days: Optional[float] = None, now: Optional[float] = 
     """Delete passed-vehicle records older than `days` (PASSED_RETENTION_DAYS) and their thumbnails.
 
     Also removes thumbnails no record refers to once they are a day old (a camera that was deleted takes its
-    records with it by cascade but not its files). dry_run counts only. Imported rows (passed_import) stay, and so do
-    their pictures: they are not this camera's records."""
+    records with it by cascade but not its files). dry_run counts only. Imported rows (passed_import) stay until
+    import_expires_at() (60 days from 2026-12-12), then all go at once."""
     ensure_schema(store)
     now = time.time() if now is None else now
     days = retention_days() if days is None else days
     cutoff = now - days * DAY
     old = store.q("SELECT id, thumb FROM passed_vehicles WHERE created_at < ? AND source = ?", (cutoff, CAMERA))
+    expires = import_expires_at()
+    out_imported = 0
+    if now >= expires:                      # the demo's imported rows all go on one fixed date
+        imp = store.q("SELECT id, thumb FROM passed_vehicles WHERE source != ?", (CAMERA,))
+        out_imported = len(imp)
+        old = old + imp
     root = passed_dir(data_dir)
-    out = {"rows": len(old), "cutoff": cutoff, "days": days, "files": 0, "bytes": 0, "dry_run": dry_run}
+    out = {"rows": len(old), "cutoff": cutoff, "days": days, "files": 0, "bytes": 0, "dry_run": dry_run,
+           "imported_rows": out_imported, "imported_expire_at": expires}
     paths = [root / r["thumb"] for r in old if r["thumb"]]
     if not dry_run and old:
         with store.lock:

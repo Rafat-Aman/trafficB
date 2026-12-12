@@ -421,3 +421,22 @@ class HttpTests(Scratch):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ImportExpiry(unittest.TestCase):
+    def test_default_date_is_2027_02_10_dhaka(self):
+        import os
+        from surveillance import passed
+        os.environ.pop("PASSED_IMPORT_EXPIRES", None)
+        self.assertEqual(passed.import_expires_at(), 1802196000.0)
+
+    def test_env_moves_the_date_and_bad_value_keeps_default(self):
+        import os
+        from surveillance import passed
+        try:
+            os.environ["PASSED_IMPORT_EXPIRES"] = "2027-03-01"
+            self.assertGreater(passed.import_expires_at(), 1802196000.0)
+            os.environ["PASSED_IMPORT_EXPIRES"] = "soon"
+            self.assertEqual(passed.import_expires_at(), 1802196000.0)
+        finally:
+            os.environ.pop("PASSED_IMPORT_EXPIRES", None)
