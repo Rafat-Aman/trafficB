@@ -118,11 +118,79 @@ def corridor_summary(scene: dict, vehicles: list, stats: dict) -> dict:
                          "end": max((r["end"] for c in sites["cameras"] for r in c["recordings"]), default=None)}}
 
 
+_VIEW_CACHE = {}
+
+
+def load_view(base: Path):
+    """(scene, vehicles, stats) of a built view folder, read once per build (vehicles.json is ~11 MB), or None."""
+    files = [Path(base) / n for n in ("scene.json", "vehicles.json", "stats.json")]
+    if not all(f.is_file() for f in files):
+        return None
+    key = (str(base),) + tuple(f.stat().st_mtime_ns for f in files)
+    if _VIEW_CACHE.get("key") != key:
+        scene, veh, st = (json.loads(f.read_text()) for f in files)
+        _VIEW_CACHE.clear()
+        _VIEW_CACHE.update(key=key, value=(scene, veh.get("vehicles", []), st))
+    return _VIEW_CACHE["value"]
+
+
+def _hist(values, step, top):
+    """Counts in bins [0, step), [step, 2 step) ... up to `top`; everything above `top` in the last bin."""
+    n = int(top // step)
+    counts = [0] * n
+    for v in values:
+        if v is None or v < 0:
+            continue
+        counts[min(n - 1, int(v // step))] += 1
+    return {"step": step, "top": top, "counts": counts}
+
+
+def _median(values):
+    v = sorted(x for x in values if x is not None)
+    if not v:
+        return None
+    m = len(v) // 2
+    return round(v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2, 1)
+
+
+def corridor_charts(scene: dict, vehicles: list, stats: dict) -> dict:
+    """What the dashboard draws of the corridor (numbers only, nothing per vehicle): vehicles per minute at each
+    camera on the shared clock, the spread of journey times and speeds between neighbouring cameras, and the
+    classes."""
+    from collections import Counter
+    out = corridor_summary(scene, vehicles, stats)
+    start = datetime.fromisoformat(scene["timeline_start"])
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=DHAKA)
+    per = stats.get("per_minute") or {}
+    last = max((int(m) for cam in per.values() for m in cam), default=-1)
+    out["per_minute"] = {
+        "labels": [(start + timedelta(minutes=m)).astimezone(DHAKA).strftime("%H:%M") for m in range(last + 1)],
+        "series": [{"id": c["id"], "name": c["name"],
+                    "values": [sum((per.get(c["id"]) or {}).get(str(m), {}).values()) for m in range(last + 1)]}
+                   for c in out["cameras"]]}
+    legs = []
+    for j in out["journeys"]:
+        if not j["adjacent"]:
+            continue
+        samples = (stats.get("journeys") or {}).get(f"{j['from']}->{j['to']}", {}).get("samples") or []
+        legs.append({**j, "travel_hist": _hist([x[0] for x in samples], 5, 120),
+                     "kmh_hist": _hist([x[1] for x in samples], 5, 80)})
+    out["legs"] = legs
+    all_kmh = [x[1] for j in legs for x in ((stats.get("journeys") or {}).get(f"{j['from']}->{j['to']}", {}).get("samples") or [])]
+    out["speed"] = {**_hist(all_kmh, 5, 80), "median": _median(all_kmh), "limit": 60, "n": len(all_kmh)}
+    classes = Counter(v.get("cls") or "unknown" for v in vehicles).most_common()
+    top, rest = classes[:7], classes[7:]
+    out["classes"] = [{"label": k, "n": n} for k, n in top] + ([{"label": "Other", "n": sum(n for _, n in rest)}] if rest else [])
+    return out
+
+
 def make_router(current_user, require, controller="controller", admin="admin", data_dir=None, web_dir=None):
     router = APIRouter()
     staff = require(controller)
     page = (web_dir or WEB) / "corridor.html"
-    base = Path(data_dir or ".") / "corridor" / "view"
+    # data_dir may be a function (server.py passes one, so a test that points the server elsewhere is obeyed)
+    view = lambda: Path((data_dir() if callable(data_dir) else data_dir) or ".") / "corridor" / "view"   # noqa: E731
 
     @router.get("/corridor")
     def corridor_page(user=Depends(current_user)):
@@ -134,7 +202,7 @@ def make_router(current_user, require, controller="controller", admin="admin", d
 
     @router.get("/api/landing/sites")
     def sites():
-        f = base / "scene.json"
+        f = view() / "scene.json"
         if not f.is_file():
             return {"site": None, "cameras": [], "corridor": [], "all_three": None}
         key = f.stat().st_mtime_ns
@@ -142,22 +210,14 @@ def make_router(current_user, require, controller="controller", admin="admin", d
             cache.update(key=key, value=landing_sites(json.loads(f.read_text())))
         return cache["value"]
 
-    summary_cache = {}
-
     @router.get("/api/corridor/summary")
     def summary(user=Depends(staff)):
-        files = [base / n for n in ("scene.json", "vehicles.json", "stats.json")]
-        if not all(f.is_file() for f in files):
-            return {"available": False}
-        key = tuple(f.stat().st_mtime_ns for f in files)
-        if summary_cache.get("key") != key:            # vehicles.json is ~11 MB: read once per build, not per visit
-            scene, veh, st = (json.loads(f.read_text()) for f in files)
-            summary_cache.update(key=key, value=corridor_summary(scene, veh.get("vehicles", []), st))
-        return summary_cache["value"]
+        got = load_view(view())
+        return corridor_summary(*got) if got else {"available": False}
 
     @router.get("/api/corridor/{rel:path}")
     def corridor_file(rel: str, user=Depends(staff)):
-        p = resolve(base, rel)
+        p = resolve(view(), rel)
         if p is None:
             raise HTTPException(404, "Not found")
         # (the /api/ guard marks every answer no-store: nothing from here stays in a cache after signing out)
