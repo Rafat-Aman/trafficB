@@ -227,6 +227,12 @@ nsg_rules "$NSG_LB" "[$(tcp_in 0.0.0.0/0 CIDR_BLOCK 'web clients' 80),$(tcp_in 0
 nsg_rules "$NSG_APP" "[$(tcp_in 0.0.0.0/0 CIDR_BLOCK 'web via NLB (source preserved)' 80),$(tcp_in 0.0.0.0/0 CIDR_BLOCK 'web via NLB (source preserved)' 443),$(tcp_in "$BASTION_IP/32" CIDR_BLOCK 'SSH from the bastion only' 22),{\"direction\":\"EGRESS\",\"protocol\":\"all\",\"destination\":\"0.0.0.0/0\",\"destinationType\":\"CIDR_BLOCK\",\"isStateless\":false,\"description\":\"updates, APIs, object storage\"}]"
 log "NSGs ok: nsg-lb 80/443 in; nsg-app 80/443 in, 22 from $BASTION_IP/32 only"
 
+# SKIP_VM=1: everything except the web VM and the load balancer in front of it (Arm capacity is often short in this
+# region; run again without it, e.g. from deploy/oracle/infra/wait_for_vm.sh, once a VM can be had)
+if [[ "${SKIP_VM:-0}" == 1 ]]; then
+    VM=""; VM_IP=""; NLB=""; NLB_IP=""; RIP=""
+    log "SKIP_VM=1: web VM and load balancer skipped"
+else
 # ======================================================================================== web VM
 VM="$(q compute instance list --compartment-id "$COMP" --all --query "data[?\"display-name\"=='$VM_NAME' && \"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'].id | [0]")"
 if [[ -z "$VM" ]]; then
@@ -239,7 +245,7 @@ if [[ -z "$VM" ]]; then
         for shape in '{"ocpus":2,"memoryInGBs":12}' '{"ocpus":1,"memoryInGBs":6}' '{"ocpus":4,"memoryInGBs":24}'; do
             tries=$((tries + 1))
             errf="$(mktemp)"; rc=0
-            VM="$("$OCI" compute instance launch --compartment-id "$COMP" --availability-domain "$AD" --display-name "$VM_NAME" \
+            VM="$("$OCI" compute instance launch --no-retry --compartment-id "$COMP" --availability-domain "$AD" --display-name "$VM_NAME" \
                 --shape VM.Standard.A1.Flex --shape-config "$shape" --image-id "$IMG" --boot-volume-size-in-gbs 60 \
                 --subnet-id "$SUB_PRIV" --assign-public-ip false --nsg-ids "[\"$NSG_APP\"]" --hostname-label web \
                 --ssh-authorized-keys-file "$SSH_PUB" --user-data-file "$HERE/cloud-init.yaml" \
@@ -251,11 +257,14 @@ if [[ -z "$VM" ]]; then
             VM="$(q compute instance list --compartment-id "$COMP" --all --query "data[?\"display-name\"=='$VM_NAME' && \"lifecycle-state\"!='TERMINATED' && \"lifecycle-state\"!='TERMINATING'].id | [0]")"
             if [[ -n "$VM" ]]; then rm -f "$errf"; log "  instance exists ($shape), waiting for RUNNING"
                 oci compute instance get --instance-id "$VM" --wait-for-state RUNNING --max-wait-seconds 1200 >/dev/null; break 2; fi
-            if grep -qi "capacity" "$errf"; then log "  out of host capacity for $shape (try $tries)"; rm -f "$errf"
-            else grep -v -i warning "$errf" | tail -6 >&2; rm -f "$errf"; die "launch failed (not a capacity error)"; fi
+            if grep -qi "capacity" "$errf"; then log "  out of host capacity for $shape (try $tries)"; rm -f "$errf"; sleep 60
+            elif grep -qi -e TooManyRequests -e '"status": 429' "$errf"; then
+                # the tenancy's API rate limit (A1 launches are throttled hard): wait it out, do not hammer
+                log "  rate-limited by Oracle (429) on try $tries; waiting 3 minutes"; rm -f "$errf"; sleep 180
+            else grep -E '"(code|message|status)"' "$errf" >&2 || tail -6 "$errf" >&2; rm -f "$errf"; die "launch failed (not a capacity or rate-limit error)"; fi
+            (( $(date +%s) < deadline )) || die "no A1 VM after ${CAPACITY_WAIT_S:-2700}s; nothing paid was tried"
         done
         (( $(date +%s) < deadline )) || die "no A1 capacity after ${CAPACITY_WAIT_S:-2700}s; nothing paid was tried"
-        sleep 60
     done
 fi
 [[ "$(q compute instance get --instance-id "$VM" --query 'data."lifecycle-state"')" == RUNNING ]] || die "VM not RUNNING"
@@ -299,6 +308,8 @@ for port in 80 443; do
     [[ "$(q nlb listener get --network-load-balancer-id "$NLB" --listener-name "$ln" --query 'data.port')" == "$port" ]] || die "listener $ln read-back failed"
 done
 log "NLB ACTIVE on $NLB_IP: TCP 80 -> $VM_IP:80, TCP 443 -> $VM_IP:443 (backends turn healthy once the site listens on 443)"
+
+fi
 
 # ======================================================================================== object storage
 if [[ -z "$(q os bucket get --bucket-name "$BUCKET" --query data.name)" ]]; then
@@ -350,7 +361,8 @@ oci iam user update-user-capabilities --user-id "$SUSER" --can-use-api-keys fals
     { log "adding $USER_NAME to $GROUP_NAME"; oci iam group add-user --group-id "$GROUP" --user-id "$SUSER" >/dev/null; }
 caps="$(oci iam user get --user-id "$SUSER" | jq -c '.data.capabilities | [."can-use-api-keys", ."can-use-console-password", ."can-use-auth-tokens", ."can-use-customer-secret-keys"]')"
 [[ "$caps" == '[false,false,false,true]' ]] || die "user capabilities read-back: $caps"
-[[ "$(q iam api-key list --user-id "$SUSER" --query 'length(data)')" == 0 ]] || die "$USER_NAME has API signing keys"
+nkeys="$(q iam user api-key list --user-id "$SUSER" --query 'length(data)')"   # the CLI prints nothing for an empty list
+[[ "${nkeys:-0}" == 0 ]] || die "$USER_NAME has $nkeys API signing key(s)"
 POL_ST="$(policy trafficbd-storage-policy "Group $GROUP_NAME: bucket $BUCKET only" \
     "[\"Allow group $GROUP_NAME to read buckets in compartment $COMP_NAME where target.bucket.name='$BUCKET'\",\"Allow group $GROUP_NAME to manage objects in compartment $COMP_NAME where target.bucket.name='$BUCKET'\"]")"
 log "user $USER_NAME ok: in $GROUP_NAME, customer secret keys only, policy limited to bucket $BUCKET"
@@ -403,11 +415,14 @@ alarm() {   # alarm <name> <namespace> <query> <enabled> <body>
 NLB_METRIC="$(q monitoring metric list --compartment-id "$COMP" --namespace oci_nlb --all --query "data[?contains(name, 'nhealthy')].name | [0]")"
 if [[ -z "$NLB_METRIC" ]]; then NLB_METRIC=UnHealthyBackendServers; log "  (no oci_nlb metrics yet; using $NLB_METRIC, re-run later to check)"; fi
 # the NLB alarm starts disabled: the backends are unhealthy until the site is deployed (alarms.sh on turns it on)
-ALARM_NLB="$(alarm trafficbd-nlb-unhealthy oci_nlb "$NLB_METRIC[1m]{resourceId = \"$NLB\"}.max() > 0" false \
+ALARM_NLB=""; ALARM_VM=""
+[[ -n "$NLB" ]] && ALARM_NLB="$(alarm trafficbd-nlb-unhealthy oci_nlb "$NLB_METRIC[1m]{resourceId = \"$NLB\"}.max() > 0" false \
     "trafficbd.me: the load balancer has had no healthy web server for 5 minutes. Check the VM (deploy/oracle/infra/ssh.sh) and the dhaka-traffic / caddy services.")"
-ALARM_VM="$(alarm trafficbd-vm-down oci_computeagent "CpuUtilization[1m]{resourceId = \"$VM\"}.absent(5m)" true \
+[[ -n "$VM" ]] && ALARM_VM="$(alarm trafficbd-vm-down oci_computeagent "CpuUtilization[1m]{resourceId = \"$VM\"}.absent(5m)" true \
     "trafficbd.me: the web VM $VM_NAME has sent no metrics for 5 minutes (stopped, hung or out of memory).")"
-log "alarms ok: trafficbd-nlb-unhealthy ($(q monitoring alarm get --alarm-id "$ALARM_NLB" --query 'data."is-enabled"')), trafficbd-vm-down ($(q monitoring alarm get --alarm-id "$ALARM_VM" --query 'data."is-enabled"'))"
+if [[ -n "$ALARM_NLB" && -n "$ALARM_VM" ]]; then
+    log "alarms ok: trafficbd-nlb-unhealthy ($(q monitoring alarm get --alarm-id "$ALARM_NLB" --query 'data."is-enabled"')), trafficbd-vm-down ($(q monitoring alarm get --alarm-id "$ALARM_VM" --query 'data."is-enabled"'))"
+else log "alarms: skipped until the VM and load balancer exist"; fi
 
 # zero-spend budget on the whole tenancy: everything here is Always Free, so any actual spend is a mistake worth a mail
 BUDGET="$(q budgets budget budget list --compartment-id "$TEN" --all --query "data[?\"display-name\"=='$BUDGET_NAME'].id | [0]")"
