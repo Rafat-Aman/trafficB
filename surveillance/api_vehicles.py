@@ -10,7 +10,7 @@ Wiring (the only edits server.py needs; see docs/VEHICLES.md):
 Endpoints (staff = controller or admin; drivers get 403 from the server's fail-shut /api guard AND from `require`
 here - do NOT list any of these in DRIVER_API). `/api/vehicles` already belongs to the cross-camera journeys, so
 everything here is under /api/passed.
-    GET  /vehicles                       page
+    GET  /passed                         page
     GET  /api/passed/cameras             cameras with how many passed vehicles each has
     GET  /api/passed/runs?camera_id=     the runs of one camera that have records, newest first
     GET  /api/passed                     the list. camera_id, run_id (default: the camera's newest run; "all" for every

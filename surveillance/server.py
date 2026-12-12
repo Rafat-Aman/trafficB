@@ -2078,7 +2078,8 @@ def portal_page(request: Request):
     return FileResponse(WEB / "portal.html", headers={"Cache-Control": "no-store"})
 
 
-# Camera map: placement + heading, section speeds, Google keys (feature module; owns its own tables and /map page)
+# Camera map: placement + heading, section speeds, Google keys (feature module; owns its own tables and /map page,
+# which opens from the Cameras page)
 app.include_router(api_map.make_router(store, current_user, require, CONTROLLER, ADMIN, status_fn=manager.status))
 # 3D city + optimiser: network editor, live camera-measured state, signal recommendation, simulation, routing.
 # Google travel times only on request from the Google-provider map, never on the MapLibre view (Google terms).

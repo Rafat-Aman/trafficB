@@ -5,18 +5,7 @@
 /* ---------- top row: the landing map and, beside it, the numbers */
 .dash-top { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(340px, 1fr); gap: 18px; margin-bottom: 22px; align-items: stretch; }
 .dash-top .landing { margin-bottom: 0; height: auto; min-height: 480px; grid-template-columns: minmax(0, 1fr) minmax(250px, 290px); }
-.dash-stats { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.stat-group { display: flex; flex-direction: column; gap: 8px; }
-.stat-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.stat-head h2 { font-size: 16px; font-weight: 650; letter-spacing: -0.2px; }
-.stat-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.stat { display: flex; flex-direction: column; gap: 1px; padding: 10px 13px; border-radius: 13px; background: var(--surface-2);
-        color: var(--text-primary); min-width: 0; }
-a.stat:hover { background: var(--surface-3); text-decoration: none; }
-.stat-label { font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.stat-val { font-size: 23px; font-weight: 650; letter-spacing: -0.4px; line-height: 1.2; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.stat-val small { font-size: 13px; font-weight: 450; color: var(--text-muted); margin-left: 4px; letter-spacing: 0; }
-.stat-sub { font-size: 12px; color: var(--text-muted); line-height: 1.35; }
+.dash-stats { min-width: 0; }
 
 /* ---------- left panel: the camera being watched */
 .place { position: sticky; top: 92px; display: flex; flex-direction: column; gap: 12px; min-width: 0;
@@ -43,12 +32,10 @@ a.stat:hover { background: var(--surface-3); text-decoration: none; }
 .place-act { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .place-stats:empty { display: none; }
 .place-note { margin: 0; padding: 0 6px; }
-.place-art { display: grid; place-items: center; min-height: 160px; border-radius: 12px; background: var(--surface-1); color: var(--text-muted); }
 
 /* ---------- right: tabs and the overview */
 .dash-main { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
 .dash-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.dash-h1 { font-size: 24px; font-weight: 650; letter-spacing: -0.3px; }
 .dash-tabs { display: flex; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 13px; max-width: 100%; overflow-x: auto; }
 .dash-tabs button { flex: none; border: 0; background: transparent; color: var(--text-secondary); font: inherit; font-size: 14.5px; font-weight: 550;
                     padding: 8px 16px; border-radius: 10px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
@@ -74,7 +61,6 @@ a.stat:hover { background: var(--surface-3); text-decoration: none; }
 .legend { list-style: none; margin: 0 0 0 auto; padding: 0; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--text-secondary); }
 .legend li { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
 .legend li::after { content: ""; flex: none; width: 18px; height: 0; }
-.legend .lg-avg::after { border-top: 2px dotted var(--text-muted); }
 .legend .lg-max::after { height: 8px; width: 8px; margin: 0 5px; border-radius: 50%; background: var(--warning); box-shadow: -6px 0 0 -2.5px var(--warning), 6px 0 0 -2.5px var(--warning); }
 .legend .lg-min::after { height: 8px; width: 8px; margin: 0 5px; border-radius: 50%; background: var(--series-2); box-shadow: -6px 0 0 -2.5px var(--series-2), 6px 0 0 -2.5px var(--series-2); }
 .chart-box { min-height: 150px; margin-top: 4px; }
@@ -135,9 +121,6 @@ a.stat:hover { background: var(--surface-3); text-decoration: none; }
 
 
 /* the rule strip and the other tabs, inside the new frame */
-body[data-page="dashboard"] .vtypes { margin-bottom: 0; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); }
-body[data-page="dashboard"] .vtype { background: var(--surface-2); border-color: transparent; border-radius: 12px; }
-body[data-page="dashboard"] .vtype:hover { background: var(--surface-3); }
 body[data-page="dashboard"] .cams { grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); }
 body[data-page="dashboard"] .cam-tile { border-radius: 16px; background: var(--surface-2); border-color: transparent; }
 body[data-page="dashboard"] .feed-card { position: static; background: var(--surface-2); border-color: transparent; }
@@ -161,7 +144,6 @@ body[data-page="dashboard"] .feed-item { background: var(--surface-1); }
 @media (max-width: 760px) {
   .place { display: flex; padding: 10px; align-items: stretch; }
   .dash-top .landing { min-height: 0; }
-  .stat-val { font-size: 21px; }
   .dash-bar .btn { flex: 1 1 auto; justify-content: center; }
   .dash-tabs { width: 100%; }
   .dash-tabs button { flex: 1 1 auto; justify-content: center; padding: 9px 10px; }
@@ -195,8 +177,6 @@ body[data-page="dashboard"] .feed-item { background: var(--surface-1); }
 .preview-video { aspect-ratio: 16 / 9; border-radius: 12px; display: grid; place-items: end start; padding: 10px; color: #fff; font-size: 12px;
                  background: linear-gradient(160deg, #50606a 0%, #2c363c 55%, #1d2327 100%); }
 .preview-shot { aspect-ratio: 4 / 3; border-radius: 10px; background: linear-gradient(135deg, #8a959b, #4c565c); }
-.preview-thumb { width: 76px; height: 56px; flex: none; border-radius: 8px; background: linear-gradient(135deg, #9aa4a9, #59636a); }
-.preview .feed-item { display: flex; gap: 10px; padding: 8px; }
 @media (max-width: 760px) {
   .preview-main { min-height: 460px; }
   .preview-cta { top: 40px; padding: 20px 16px; }

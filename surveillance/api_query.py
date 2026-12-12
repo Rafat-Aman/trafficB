@@ -132,7 +132,7 @@ def make_router(store, current_user, require, controller: str = "controller", ad
                                                     "dwell_s", "plate", "global_id", "violation_id")},
                               "codes": v["codes"].split(),
                               "links": {"review": f"/#/review/{v['violation_id']}" if v["violation_id"] else None,
-                                        "vehicle": f"/#/vehicles/{v['global_id']}" if v["global_id"] else None}}
+                                        "vehicle": f"/#/cameras?journey={v['global_id']}" if v["global_id"] else None}}
                              for v in vehicles],
                 "frames": {"video": vp is not None and w["video_t0"] is not None, "evidence_clip": has_clip,
                            "note": "" if vp is not None and w["video_t0"] is not None else

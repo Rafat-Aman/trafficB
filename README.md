@@ -20,10 +20,11 @@ The hosted site is **https://trafficbd.me**. Anyone can open it; only signed-in 
 | Fines, owner registry, online payment, invoices | Fines & payments (admin), `/portal` | `surveillance/payments.py`, `registry.py`, `invoice.py`, `mailer.py` | [docs/PAYMENTS.md](docs/PAYMENTS.md) |
 | GPU analysis service (Runpod) | Dashboard uploads | `surveillance/gpu_jobs.py`, `serverless/` | [GPU service](#gpu-analysis-service), [docs/fieldtest/GPU_SERVICE.md](docs/fieldtest/GPU_SERVICE.md) |
 | Case review by a vision-language model | Review → Explain, automatic review | `surveillance/vlm*.py`, `screening.py` | [Vision-language model](#reviewing-cases-with-a-vision-language-model), [docs/VLM.md](docs/VLM.md) |
-| Vehicle journeys across cameras | Vehicle journeys | `surveillance/reid.py`, `link.py`, `embed.py` | [Same vehicle on another camera](#the-same-vehicle-on-another-camera), [docs/TOPOLOGY.md](docs/TOPOLOGY.md) |
-| Passed vehicles (every vehicle, not only violators) | Passed vehicles | `surveillance/passed.py`, `lookalike.py` | [docs/VEHICLES.md](docs/VEHICLES.md) |
+| Vehicle journeys across cameras | Corridor 3D → Journeys; Cameras → Vehicles across these cameras | `surveillance/reid.py`, `link.py`, `embed.py` | [Same vehicle on another camera](#the-same-vehicle-on-another-camera), [docs/TOPOLOGY.md](docs/TOPOLOGY.md) |
+| Passed vehicles (every vehicle, not only violators; the corridor's and field tests' too) | Passed vehicles | `surveillance/passed.py`, `passed_import.py`, `lookalike.py`, `tools/passed_import.py` | [docs/VEHICLES.md](docs/VEHICLES.md) |
 | Natural-language questions | Ask the cameras (`/query`) | `surveillance/query.py`, `api_query.py` | [docs/QUERY.md](docs/QUERY.md) |
-| Camera map and network topology | Camera map (`/map`) | `surveillance/api_map.py`, `geo.py`, `topology.py` | [docs/TOPOLOGY.md](docs/TOPOLOGY.md) |
+| Camera map: placement, links between cameras, map settings | Cameras → Map, placement & links (`/map`) | `surveillance/api_map.py`, `geo.py`, `topology.py` | [docs/TOPOLOGY.md](docs/TOPOLOGY.md) |
+| Dashboard charts (corridor, enforcement, time, system) | Dashboard | `surveillance/api_dashboard.py`, `web/viz.js`, `web/dashcharts.js` | [Dashboard](#dashboard) |
 | 3D city and signal optimiser | 3D city (`/city`) | `surveillance/api_optimize.py`, `surveillance/optimize/` | [docs/OPTIMIZE.md](docs/OPTIMIZE.md) |
 | Storage, retention, ingest queue | Storage (`/storage`) | `surveillance/storage_mgr.py`, `ingest.py` | [docs/STORAGE.md](docs/STORAGE.md), [docs/CAPACITY.md](docs/CAPACITY.md) |
 | Landing map | Dashboard, top | `web/landing.js` | [Landing map](#landing-map) |
@@ -249,6 +250,25 @@ decides**. A police officer or administrator upholds the citation or accepts the
 driver sees the reason. The driver's statement is treated as untrusted input to the model (`surveillance/disputes.py`
 explains the guards).
 
+### Dashboard
+
+Signed in, the dashboard opens with the landing map and, beside it, four headline numbers, each with a small chart
+(vehicles tracked, median speed between the footbridges, cases waiting for review, plates read). Below the latest case
+and its trail come the charts, from one staff-only answer (`GET /api/dashboard`, counts only, no plates):
+
+* **Corridor:** vehicles per minute at each camera, how many cameras saw each vehicle, plates read at each camera,
+  journey times and speeds between neighbouring footbridges (median and the 60 km/h limit marked), classes, speed by
+  class.
+* **Enforcement:** cases by status (waiting, issued by the AI, confirmed by police, rejected, disputed, withdrawn,
+  paid), by rule, time to a decision, cases per day for 30 days, the AI review's routing, dispute outcomes.
+* **Time:** cases by hour of day, and by weekday (Saturday to Friday) and hour.
+* **System:** GPU jobs by state, when the database was last copied and the data last backed up, disk use, accounts by
+  role.
+
+The charts are hand-written SVG (`web/viz.js`, no library): the site's green accent and greys, values labelled on the
+marks, a table view on every card, light and dark themes, and a short note instead of a big 0 when there is no data
+yet. The live road speed of a running camera is on the *Live cameras* tab.
+
 ### Landing map
 
 The dashboard opens with a map of Dhaka. The places where cameras are working (for the demo, the three footbridge
@@ -261,10 +281,11 @@ after the browser key is restricted to the site.
 
 ## The same vehicle on another camera
 
-Each camera's tracker numbers vehicles independently. **Vehicle journeys** links them into one identity, so a journey
-across the city is a query rather than a pile of per-camera logs.
+Each camera's tracker numbers vehicles independently. The linker gives them one identity, so a journey across the
+city is a query rather than a pile of per-camera logs. It lives on the **Cameras** page (*Vehicles across these
+cameras*) where the server analyses video itself; the corridor's own journeys are the 3D page's **Journeys** panel.
 
-1. **Vehicles → Add camera views**: pick every video of the same junction or road at once. Each becomes a camera; they
+1. **Cameras → Add camera views**: pick every video of the same junction or road at once. Each becomes a camera; they
    are analysed one after another and matched at the end. Recording times come from the file names where possible,
    which puts the cameras on one clock.
 2. When the last one finishes, matching runs by itself; **Match vehicles across cameras** re-runs it after adding

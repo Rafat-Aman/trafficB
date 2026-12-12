@@ -7,8 +7,6 @@
                                    admin; the /api/ guard in server.py already answers 401 to a visitor and 403 to a
                                    driver). Videos answer byte ranges (Starlette's FileResponse), so the page can seek.
 
-    GET /api/corridor/summary      the numbers the dashboard shows (corridor_summary below): vehicles, sightings, links,
-                                   journeys between the cameras (median time and speed), plates read. Staff only.
     GET /api/landing/sites         PUBLIC: where the corridor's cameras stand, the road they cover and when they
                                    recorded (landing_sites below). No vehicles, plates or pictures: those stay above.
 
@@ -215,11 +213,6 @@ def make_router(current_user, require, controller="controller", admin="admin", d
         if cache.get("key") != key:
             cache.update(key=key, value=landing_sites(json.loads(f.read_text())))
         return cache["value"]
-
-    @router.get("/api/corridor/summary")
-    def summary(user=Depends(staff)):
-        got = load_view(view())
-        return corridor_summary(*got) if got else {"available": False}
 
     @router.get("/api/corridor/{rel:path}")
     def corridor_file(rel: str, user=Depends(staff)):

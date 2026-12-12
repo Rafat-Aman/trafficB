@@ -94,8 +94,8 @@ class CorridorPlatesStayStaffOnly(ServerScratch):
         status, _, page = self.call("GET", "/corridor")
         self.assertEqual(status, 200)                                     # the page itself is public
         self.assertNotIn(PLATE.encode(), page)
-        for path in ("/api/corridor/vehicles.json", "/api/corridor/stats.json", "/api/corridor/summary",
-                     "/api/corridor/scene.json", "/api/dashboard"):
+        for path in ("/api/corridor/vehicles.json", "/api/corridor/stats.json", "/api/corridor/scene.json",
+                     "/api/corridor/boxes/a1.json", "/api/dashboard"):
             status, _, body = self.call("GET", path)
             self.assertEqual(status, 401, path)
             self.assertNotIn(b"12-3456", body, path)

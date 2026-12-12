@@ -229,14 +229,9 @@ class Website(unittest.TestCase):
         self.assertAlmostEqual(lat, 23.818 + 100 / 111195.0, places=5)              # 100 m north of the origin
         self.assertNotIn("vehicles", out)
 
-    def test_the_dashboard_summary_is_numbers_only_and_staff_only(self):
+    def test_the_corridor_in_numbers_holds_no_plate(self):
         import json as J
-        import tempfile
-        from pathlib import Path as P
-        from fastapi import FastAPI
-        from surveillance.api_corridor import make_router
-        from tests.test_citation import asgi_call
-        from tests.test_map import FakeAuth
+        from surveillance.api_corridor import corridor_summary
         rec = lambda stem, t0, t1: {"stem": stem, "t0": t0, "t1": t1, "footprint": []}
         scene = {"origin": {"lat": 23.818, "lon": 90.4135}, "corridor": {"line": [[0.0, 0.0], [0.0, 1000.0]]},
                  "timeline_start": "2026-12-11T12:25:05+06:00", "site": "x", "title": "Test road",
@@ -246,23 +241,12 @@ class Website(unittest.TestCase):
                     {"id": 2, "cls": "Bus", "plate": None, "seen": ["b"]}]
         stats = {"journeys": {"a->b": {"n": 1, "travel_s": {"median": 30.0}, "kmh": {"median": 36.0, "p15": 30, "p85": 40}}},
                  "matching": {"links": 1}}
-        with tempfile.TemporaryDirectory() as d:
-            fa, app = FakeAuth(), FastAPI()
-            app.include_router(make_router(fa.current_user, fa.require, data_dir=d))
-            self.assertEqual(J.loads(asgi_call(app, "GET", "/api/corridor/summary", {"x-role": "admin"})[2]), {"available": False})
-            base = P(d) / "corridor" / "view"
-            base.mkdir(parents=True)
-            for name, obj in (("scene.json", scene), ("vehicles.json", {"vehicles": vehicles}), ("stats.json", stats)):
-                (base / name).write_text(J.dumps(obj))
-            self.assertEqual(asgi_call(app, "GET", "/api/corridor/summary", {})[0], 401)
-            self.assertEqual(asgi_call(app, "GET", "/api/corridor/summary", {"x-role": "driver"})[0], 403)
-            status, _, body = asgi_call(app, "GET", "/api/corridor/summary", {"x-role": "controller"})
-            out = J.loads(body)
-            self.assertEqual((status, out["vehicles"], out["sightings"], out["followed"], out["plates"], out["links"]), (200, 2, 3, 1, 1, 1))
-            self.assertEqual(out["journeys"][0], {"from": "a", "to": "b", "from_name": "A", "to_name": "B", "vehicles": 1,
-                                                  "travel_s": 30.0, "kmh": 36.0, "kmh_p15": 30, "kmh_p85": 40, "adjacent": True})
-            self.assertEqual([c["vehicles"] for c in out["cameras"]], [1, 2])
-            self.assertNotIn("DHAKA", body.decode())                         # numbers only: no plate leaves this way
+        out = corridor_summary(scene, vehicles, stats)
+        self.assertEqual((out["vehicles"], out["sightings"], out["followed"], out["plates"], out["links"]), (2, 3, 1, 1, 1))
+        self.assertEqual(out["journeys"][0], {"from": "a", "to": "b", "from_name": "A", "to_name": "B", "vehicles": 1,
+                                              "travel_s": 30.0, "kmh": 36.0, "kmh_p15": 30, "kmh_p85": 40, "adjacent": True})
+        self.assertEqual([c["vehicles"] for c in out["cameras"]], [1, 2])
+        self.assertNotIn("DHAKA", J.dumps(out))                           # numbers only: no plate leaves this way
 
     def test_file_route_only_serves_known_files_under_the_view_folder(self):
         import tempfile

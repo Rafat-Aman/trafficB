@@ -232,17 +232,6 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
 .tile.accent-warn { border-left: 3px solid var(--warning); }
 
 /* ---------- violation types strip */
-.vtypes { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 8px; margin-bottom: 18px; }
-.vtype { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-1);
-         border: 1px solid var(--border); color: var(--text-primary); }
-.vtype:hover { border-color: var(--border-strong); text-decoration: none; background: var(--surface-2); }
-.vtype.off { opacity: 0.62; }
-.vtype.pulse { animation: flash 2.5s; }
-.vt-head { display: flex; align-items: center; gap: 7px; }
-.vt-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vt-num b { font-size: 22px; font-weight: 650; letter-spacing: -0.5px; }
-.vt-cov { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vt-cov.warn { color: var(--warning-ink); }
 
 /* ---------- dashboard */
 .dash { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }

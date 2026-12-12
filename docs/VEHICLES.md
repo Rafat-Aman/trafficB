@@ -93,11 +93,14 @@ All under `/api/passed` (`/api/vehicles` already belongs to cross-camera journey
 
 | Endpoint | |
 |---|---|
-| `GET /api/passed` | list: `camera_id`, `run_id` (default the camera's newest run; `all`), `q`, `plate`, `cls`, `colour`, `gid`, `since`, `until` (epoch or ISO), `status`, `limit` (<=500), `offset` |
+| `GET /api/passed` | list: `camera_id`, `run_id` (default the camera's newest run; `all`), `place` (`cam:<id>` or `place:<name>`), `day` (Dhaka date), `q` (also `DV-1000`: a corridor vehicle at every footbridge), `plate`, `cls`, `colour`, `gid`, `since`, `until` (epoch or ISO), `status`, `source`, `limit` (<=500), `offset` |
 | `GET /api/passed/export.csv` | same filter, streamed in 1000-row batches, UTF-8 with BOM, audited; cells starting `= + - @` are prefixed with `'` |
 | `GET /api/passed/find` | across all cameras by `gid`, `plate`, `colour`, `cls`, `q`; grouped by global id; each with `last_seen` (camera, time), counting cross-camera sightings too |
 | `GET /api/passed/{id}` , `/thumb` , `/similar?k=` | detail with journey; photo; look-alikes |
 | `GET /api/passed/cameras` , `/runs?camera_id=` , `/lookalike/status` | pickers, index state |
+| `GET /api/passed/facets` | the page's filters: every place (cameras here and imported footbridges), classes, days in Dhaka time |
+| `GET /api/passed/{id}/plate` | an imported row's plate picture |
+| `GET /api/passed/import` , `POST /api/passed/import?dry_run=` | administrators: what is imported; load a bundle (upload, or the file in `<data>/import/`), audited |
 | `GET /passed` | the page |
 
 Plate search is partial and script-blind: Bangla digits become Latin ones, case and spaces/dashes are ignored, so
