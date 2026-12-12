@@ -247,5 +247,132 @@ class LockedSiteTests(tc.ServerScratch):
         self.assertEqual(self.store.user(uid)["email"], "new@example.com")
 
 
+class InvitePolicyTests(tc.StoreScratch):
+    """The administrator's invitations, merged into the access list (the server's own lists win)."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(ap, "_invite_store", lambda: self.store)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_an_invited_address_signs_in_with_its_invited_role(self):
+        self.store.put_invite("Cop2@Example.com", "controller")
+        self.store.put_invite("d2@example.com", "driver")
+        with lock(LOGIN_METHODS="google", SITE_ADMIN_EMAILS="boss@example.com", SITE_DRIVER_EMAILS="d@example.com"):
+            self.assertEqual(ap.pinned_role("cop2@example.com"), "controller")
+            self.assertEqual(ap.pinned_role("d2@example.com"), "driver")
+            self.assertTrue(ap.may_sign_in("cop2@example.com"))
+            self.assertTrue(ap.session_allowed("cop2@example.com", "controller"))
+            self.assertFalse(ap.session_allowed("cop2@example.com", "admin"))
+            self.assertFalse(ap.may_sign_in("stranger@example.com"))
+            self.store.drop_invite("cop2@example.com")
+            self.assertFalse(ap.may_sign_in("cop2@example.com"))
+            self.assertFalse(ap.session_allowed("cop2@example.com", "controller"))   # the session ends with it
+
+    def test_the_server_list_wins_over_an_invitation(self):
+        self.store.put_invite("boss@example.com", "driver")
+        with lock(SITE_ADMIN_EMAILS="boss@example.com"):
+            self.assertEqual(ap.explicit_role("boss@example.com"), "admin")
+            self.assertEqual(ap.env_role("boss@example.com"), "admin")
+
+    def test_administrators_cannot_be_invited_and_a_missing_table_is_nobody(self):
+        import sqlite3
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.put_invite("x@example.com", "admin")
+        with mock.patch.object(ap, "_invite_store", lambda: None):
+            self.assertEqual(ap.invited_roles(), {})
+
+
+class InviteRouteTests(tc.ServerScratch):
+    """The accounts page's invitations: administrators only, audited, and they really open (and close) the door."""
+
+    def setUp(self):
+        super().setUp()
+        for patch in (mock.patch.dict(os.environ, {"GOOGLE_CLIENT_ID": CLIENT}),
+                      mock.patch.object(google_signin, "verify", side_effect=lambda cred, aud: dict(self.who))):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.srv.auth_mod.by_address.clear("203.0.113.9")
+        self.who = {"sub": "g-77", "email": "newcop@example.com", "name": "New Cop"}
+        # the administrator signs in with Google too, as on the live site (password sessions end when passwords are off)
+        self.store.update_user(self.admin["user_id"], email="boss@example.com")
+
+    def google(self):
+        status, headers, body = self.call("POST", "/api/login/google", None, {"credential": "token"})
+        return status, headers, json.loads(body)
+
+    def actions(self):
+        return [a["action"] for a in self.store.audit_trail()]
+
+    def test_only_administrators_manage_invitations(self):
+        for who, want in ((None, 401), (self.drv, 403), (self.ctrl, 403)):
+            self.assertEqual(self.call("GET", "/api/invites", who)[0], want)
+            self.assertEqual(self.call("POST", "/api/invites", who, {"email": "a@example.com", "role": "driver"})[0], want)
+            self.assertEqual(self.call("DELETE", "/api/invites/a@example.com", who)[0], want)
+        self.assertIsNone(self.store.invite("a@example.com"))
+
+    def test_an_invited_police_address_signs_in_as_police_and_is_shut_out_when_removed(self):
+        with lock(LOGIN_METHODS="google", SITE_ADMIN_EMAILS="boss@example.com", SITE_DRIVER_EMAILS="d@example.com"):
+            self.assertEqual(self.google()[0], 403)                            # not invited yet
+            status, out = self.post_json("/api/invites", self.boss, {"email": " NewCop@Example.com ", "role": "controller",
+                                                                     "name": "Sgt Karim"})
+            self.assertEqual((status, out["email"], out["role"], out["source"]), (200, "newcop@example.com", "controller", "site"))
+            acct = self.store.user_by_email("newcop@example.com")
+            self.assertEqual((acct["role"], acct["name"], acct["username"], acct["password_hash"]),
+                             ("controller", "Sgt Karim", None, None))           # Google only: no username, no password
+            status, headers, body = self.google()
+            self.assertEqual((status, body["role"], body["id"]), (200, "controller", acct["id"]))
+            cookie = {"cookie": headers["set-cookie"].split(";")[0]}
+            self.assertEqual(self.call("GET", "/api/violations", cookie)[0], 200)
+            _, listing = self.get_json("/api/invites", self.boss)
+            mine = next(i for i in listing["items"] if i["email"] == "newcop@example.com")
+            self.assertTrue(mine["account"]["google_linked"])
+            self.assertEqual(self.call("DELETE", "/api/invites/newcop@example.com", self.boss)[0], 200)
+            self.assertEqual(self.call("GET", "/api/violations", cookie)[0], 401)    # signed out at once
+            self.assertEqual(self.google()[0], 403)                                 # and cannot come back
+            self.assertFalse(self.store.user_by_email("newcop@example.com")["active"])
+        acts = self.actions()
+        for a in ("invite.add", "user.create", "invite.remove", "login.ok"):
+            self.assertIn(a, acts)
+        self.assertEqual(self.call("DELETE", "/api/invites/newcop@example.com", self.boss)[0], 404)
+
+    def test_an_invited_driver_lands_on_the_portal_role_and_a_change_of_role_signs_them_out(self):
+        with lock(LOGIN_METHODS="google", SITE_ADMIN_EMAILS="boss@example.com", SITE_DRIVER_EMAILS="d@example.com"):
+            self.assertEqual(self.post_json("/api/invites", self.boss, {"email": "newcop@example.com", "role": "driver"})[0], 200)
+            status, headers, body = self.google()
+            self.assertEqual((status, body["role"]), (200, "driver"))
+            cookie = {"cookie": headers["set-cookie"].split(";")[0]}
+            self.assertEqual(self.call("GET", "/api/portal/violations", cookie)[0], 200)
+            self.assertEqual(self.post_json("/api/invites", self.boss, {"email": "newcop@example.com", "role": "controller"})[0], 200)
+            self.assertEqual(self.call("GET", "/api/portal/violations", cookie)[0], 401)
+            self.assertEqual(self.google()[2]["role"], "controller")
+        self.assertIn("invite.change", self.actions())
+
+    def test_the_server_lists_stay_authoritative(self):
+        with lock(LOGIN_METHODS="google", SITE_ADMIN_EMAILS="boss@example.com", SITE_POLICE_EMAILS="cop@example.com"):
+            for email in ("boss@example.com", "cop@example.com"):
+                status, out = self.post_json("/api/invites", self.boss, {"email": email, "role": "driver"})
+                self.assertEqual(status, 409, out)
+            self.store.put_invite("cop@example.com", "driver")                # written behind the page's back
+            self.assertEqual(self.call("DELETE", "/api/invites/cop@example.com", self.boss)[0], 409)
+            _, listing = self.get_json("/api/invites", self.boss)
+            got = {(i["email"], i["role"], i["source"]) for i in listing["items"]}
+            self.assertIn(("boss@example.com", "admin", "server"), got)
+            self.assertIn(("cop@example.com", "controller", "server"), got)
+            self.assertNotIn(("cop@example.com", "driver", "site"), got)        # shadowed by the server's list
+            self.assertTrue(listing["invite_only"])
+            self.who = {"sub": "g-1", "email": "cop@example.com", "name": "Cop"}
+            self.assertEqual(self.google()[2]["role"], "controller")
+
+    def test_bad_invitations_are_refused(self):
+        for body in ({"email": "not-an-email", "role": "driver"}, {"email": "x@example.com", "role": "admin"},
+                     {"email": "x@example.com", "role": "superuser"}):
+            self.assertEqual(self.call("POST", "/api/invites", self.boss, body)[0], 400, body)
+        self.store.update_user(self.admin["user_id"], email="second@example.com")
+        self.assertEqual(self.call("POST", "/api/invites", self.boss, {"email": "second@example.com", "role": "driver"})[0], 409)
+        self.assertEqual(self.store.user(self.admin["user_id"])["role"], "admin")
+
+
 if __name__ == "__main__":
     unittest.main()

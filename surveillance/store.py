@@ -107,6 +107,16 @@ CREATE TABLE IF NOT EXISTS vehicles (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_vehicle_owner ON vehicles(owner_id);
+-- Google accounts an administrator invited from the accounts page (surveillance/access_policy.py merges them with the
+-- server's own lists, which win). Administrators are never invited here: they are set in the server's settings.
+CREATE TABLE IF NOT EXISTS site_invites (
+    email TEXT PRIMARY KEY,         -- lower case
+    role TEXT NOT NULL CHECK (role IN ('controller', 'driver')),
+    name TEXT DEFAULT '',
+    added_by INTEGER,               -- not a foreign key: who let whom in has to outlive the account
+    added_by_name TEXT DEFAULT '',
+    added_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS login_codes (
     id INTEGER PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -368,6 +378,24 @@ class Store:
     def count_users(self, role=None):
         w, a = (" WHERE role=?", (role,)) if role else ("", ())
         return self.q("SELECT COUNT(*) AS n FROM users" + w, a)[0]["n"]
+
+    # ------------------------------------------------------------ Google invitations (access_policy)
+    def invites(self):
+        return self.q("SELECT * FROM site_invites ORDER BY role, email")
+
+    def invite(self, email):
+        r = self.q("SELECT * FROM site_invites WHERE email=?", ((email or "").strip().lower(),))
+        return r[0] if r else None
+
+    def put_invite(self, email, role, name="", by_id=None, by_name=""):
+        """Add an invitation, or change its role and name (the inviter and time are the latest change's)."""
+        self.x("INSERT INTO site_invites (email, role, name, added_by, added_by_name, added_at) VALUES (?,?,?,?,?,?)"
+               " ON CONFLICT(email) DO UPDATE SET role=excluded.role, name=excluded.name, added_by=excluded.added_by,"
+               " added_by_name=excluded.added_by_name, added_at=excluded.added_at",
+               ((email or "").strip().lower(), role, name or "", by_id, by_name or "", now()))
+
+    def drop_invite(self, email):
+        self.x("DELETE FROM site_invites WHERE email=?", ((email or "").strip().lower(),))
 
     # ------------------------------------------------------------ vehicles owned by a driver
     def add_vehicle(self, plate_key, owner_id, plate_en="", plate_bn="", source="claimed", verified=0,
