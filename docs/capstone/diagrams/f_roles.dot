@@ -1,0 +1,15 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=LR; nodesep=0.3; ranksep=0.9;
+node [shape=box, style="filled"];
+V [label="Visitor\n(signed out)", fillcolor="#edeeed"]; D [label="Driver\n(invited)", fillcolor="#dfe9f7", color="#2f5f9e"]; P [label="Police officer\n(invited, equal to other officers)", fillcolor="#fde7da", color="#c2551c"]; A [label="Admin\n(supervisor of the officers)", fillcolor="#d9f2ea", color="#007a63"];
+v1 [label="Landing page and\nOpenStreetMap map of 3 camera sites"]; v2 [label="Privacy page"];
+d1 [label="Own citations only"]; d2 [label="Pay a fine, download invoice"]; d3 [label="Dispute within 30 days"];
+p1 [label="Review pending cases\nin the assigned area"]; p2 [label="Decide driver disputes"]; p3 [label="File a case by hand\n(\"filed by officer\")"]; p4 [label="Look up a vehicle city-wide\n(read-only)"]; p5 [label="Camera feeds and\nstaff pages"];
+a1 [label="Everything police can do"]; a2 [label="Assign each officer's\narea (cameras or zone)"]; a3 [label="Add admin, police and\ndriver addresses"]; a4 [label="Cameras, zones, uploads,\nGPU jobs, storage, fines, audit log"]; a5 [label="Withdraw a citation (with reason)"];
+V -> v1; V -> v2; D -> d1; D -> d2; D -> d3; P -> p1; P -> p2; P -> p3; P -> p4; P -> p5; A -> a1; A -> a2; A -> a3; A -> a4; A -> a5;
+A -> P [label="supervises, assigns area", style=dashed, constraint=false];
+note [shape=note, style=filled, fillcolor="#fde7da", color="#c2551c", label="Police portal and driver portal are designed,\nnot finished. If an address is on two lists, admin wins."];
+}

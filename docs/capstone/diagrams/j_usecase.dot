@@ -1,0 +1,21 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=LR; nodesep=0.25; ranksep=1.2;
+node [fontsize=11];
+subgraph cluster_s { label="Traffic surveillance system"; style="filled"; fillcolor="#dfe9f7"; color="#007a63"; fontsize=13;
+  node [shape=ellipse, style=filled, fillcolor="#d9f2ea", color="#007a63"];
+  u1 [label="See landing page and map"]; u2 [label="Sign in with Google"]; u3 [label="View own citations"]; u4 [label="Pay a fine"]; u5 [label="Dispute a citation"];
+  u6 [label="Review pending cases"]; u7 [label="Decide a dispute"]; u8 [label="File a case by hand"]; u9 [label="Look up a vehicle"]; u10 [label="Watch camera feeds"];
+  u11 [label="Manage users and areas"]; u12 [label="Upload video, run GPU job"]; u13 [label="Set zones, fines, retention"]; u14 [label="Read audit log"];
+  u15 [label="Ask the cameras a question"]; u16 [label="Explore corridor 3D"];
+  u17 [label="Check a case with AI", fillcolor="#edeeed", color="#878887"]; u18 [label="Auto-issue a citation", fillcolor="#edeeed", color="#878887"];
+}
+node [shape=box, style="filled", fillcolor="#dfe9f7"];
+vis [label="Visitor", fillcolor="#edeeed"]; drv [label="Driver", fillcolor="#dfe9f7", color="#2f5f9e"]; pol [label="Police officer", fillcolor="#fde7da", color="#c2551c"]; adm [label="Admin", fillcolor="#d9f2ea", color="#007a63"]; ai [label="AI check\n(Qwen3-VL-Plus)", fillcolor="#edeeed"];
+edge [arrowhead=none];
+vis -> u1; vis -> u2; drv -> u2; drv -> u3; drv -> u4; drv -> u5; pol -> u2; pol -> u6; pol -> u7; pol -> u8; pol -> u9; pol -> u10; pol -> u15; pol -> u16;
+adm -> u11; adm -> u12; adm -> u13; adm -> u14; adm -> u6; adm -> u7;
+ai -> u17; ai -> u18;
+}

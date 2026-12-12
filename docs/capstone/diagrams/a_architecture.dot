@@ -1,0 +1,28 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=LR; compound=true;
+subgraph cluster_rec { label="1. Recording"; style="filled"; fillcolor="#edeeed"; color="#878887";
+  phones [label="Phones on footbridges\n(3 sites, 4K/8K)"]; cctv [label="Uploaded videos\n(phones, CCTV, NVR)"]; }
+subgraph cluster_gpu { label="2. GPU (Runpod Serverless)"; style="filled"; fillcolor="#d9f2ea"; color="#007a63";
+  worker [label="Worker\ndetect, track,\nplates, rules"]; }
+subgraph cluster_web { label="3. Web server (Azure VM, central India)"; style="filled"; fillcolor="#d9f2ea"; color="#007a63";
+  caddy [label="Caddy\nHTTPS + headers"]; app [label="FastAPI app\n127.0.0.1:8000"]; db [label="SQLite", shape=cylinder, style="filled", fillcolor="#dfe9f7"]; }
+qwen [label="Qwen3-VL-Plus\n(cloud API)", fillcolor="#edeeed"];
+subgraph cluster_store { label="4. Storage (Oracle Cloud, Always Free)"; style="filled"; fillcolor="#edeeed"; color="#878887";
+  bucket [label="Private bucket\n(versioned)", shape=cylinder, style="filled", fillcolor="#dfe9f7"]; }
+subgraph cluster_users { label="Users"; style="filled"; fillcolor="#dfe9f7"; color="#2f5f9e";
+  visitor [label="Visitor"]; driver [label="Driver"]; police [label="Police"]; admin [label="Admin"]; }
+phones -> cctv [label="copy to laptop", style=dashed];
+cctv -> app [label="admin uploads video"];
+app -> worker [label="job + signed links"];
+worker -> app [label="cases, stills, clips"];
+app -> qwen [label="photos + facts"]; qwen -> app [label="verdict, explanation"];
+app -> db [dir=both, label="read / write"];
+caddy -> app [label="requests"];
+db -> bucket [label="snapshot / 15 min", color="#007a63"];
+app -> bucket [label="data backup / hour", color="#007a63"];
+bucket -> app [label="corridor data / 6 h", color="#007a63", constraint=false];
+visitor -> caddy [label="landing + map"]; driver -> caddy [label="own citations"]; police -> caddy [label="review, disputes"]; admin -> caddy [label="manage"];
+}

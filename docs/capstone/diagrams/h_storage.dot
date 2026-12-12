@@ -1,0 +1,16 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=LR; nodesep=0.4; ranksep=0.8;
+vm [label="Azure VM\nSQLite + data folder", fillcolor="#d9f2ea", color="#007a63"];
+laptop [label="Team laptop\n(corridor build)"];
+subgraph cluster_b { label="Oracle bucket (private, versioned, 20 GB free)"; style="filled"; fillcolor="#edeeed"; color="#878887";
+  db [label="db/\nsurveillance.db.gz", shape=cylinder, style=filled, fillcolor="#dfe9f7"]; bk [label="backup/data/\nevidence, uploads, outbox", shape=cylinder, style=filled, fillcolor="#dfe9f7"]; cor [label="corridor/\nthree-camera data", shape=cylinder, style=filled, fillcolor="#dfe9f7"]; }
+old [label="Old versions kept 30 days\nthe storage user cannot delete versions", shape=note, style=filled, fillcolor="#fde7da", color="#c2551c"];
+rest [label="Restore drill\ndownload, gunzip, check sha256,\nPRAGMA integrity_check", fillcolor="#dfe9f7", color="#2f5f9e"];
+new [label="Rebuilt database\n46 tables, integrity ok,\nsame as live copy", fillcolor="#d9f2ea", color="#007a63"];
+vm -> db [label="snapshot every 15 min\n(gzip, sha256, integrity check)"]; vm -> bk [label="every hour\n(files over 300 MB left out)"];
+laptop -> cor [label="push from laptop"]; cor -> vm [label="pulled every 6 h"];
+db -> rest [label="latest or older version"]; rest -> new; db -> old [style=dotted, arrowhead=none];
+}

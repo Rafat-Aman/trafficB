@@ -1,0 +1,16 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=TB; nodesep=0.4;
+pair [label="Vehicles at camera A and camera B\n(one pair of cameras)"];
+gate [label="Hard gates\nsame class group, later in time,\naverage speed over gap 2 to 86 km/h"];
+cost [label="Cost per candidate pair\ntravel time + re-ID distance\n+ colour + width"];
+reid [label="Re-ID distance\nVeRi-Wild vectors, mean removed\nper recording, whitened\nveto cap 8"];
+plate [label="Plates\ntwo confident equal reads: force match\ntwo confident different reads: forbid", fillcolor="#dfe9f7", color="#2f5f9e"];
+lap [label="LAPJV assignment\none exact solution per pair,\nwith a \"no match\" price"];
+skip [label="Second pass for Kuril to Kurmitola\nfor vehicles missed at Shewra\n(stricter)"];
+out [label="Links: 2,482\n2,809 vehicles, 752 seen by all three", fillcolor="#d9f2ea", color="#007a63"];
+nolane [shape=note, style=filled, fillcolor="#fde7da", color="#c2551c", label="Lane position is not used:\nvehicles change lanes freely between cameras"];
+pair -> gate [label="candidates"]; gate -> cost [label="pairs that pass"]; reid -> cost [label="appearance"]; plate -> cost [label="override"]; cost -> lap [label="cost matrix"]; lap -> skip [label="leftovers"]; lap -> out [label="links"]; skip -> out [label="links"]; nolane -> cost [style=dotted, arrowhead=none];
+}

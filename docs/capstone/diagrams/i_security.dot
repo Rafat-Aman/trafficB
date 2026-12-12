@@ -1,0 +1,16 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=TB; nodesep=0.3; ranksep=0.45; node [width=5.4];
+l1 [label="1  HTTPS and security headers (Caddy), HTTP redirected to HTTPS"];
+l2 [label="2  Google-only, invite-only sign-in; address lists decide the role; admin wins"];
+l3 [label="3  API guard fails shut: unknown /api paths refused unless on the public list; API docs pages off"];
+l4 [label="4  Roles: visitor, driver, police, admin; staff-only data; answers marked no-store"];
+l5 [label="5  Signed, expiring links for media and GPU jobs (HMAC)"];
+l6 [label="6  Sealed evidence: SHA-256 per file and per bundle; audit log of actions"];
+l7 [label="7  Service sandbox (systemd), secrets in a root-only file, private bucket with a bucket-only key"];
+l8 [label="8  Private versioned backups, restore drill; private repository for plate labels"];
+u [label="Request from the internet", shape=ellipse, fillcolor="#edeeed"];
+u -> l1 -> l2 -> l3 -> l4 -> l5 -> l6 -> l7 -> l8 [label=""];
+}

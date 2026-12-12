@@ -1,0 +1,17 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=TB; nodesep=0.5; ranksep=0.7;
+node [shape=box, style="filled", fillcolor="#dfe9f7"];
+start [shape=circle, label="", width=0.2, style=filled, fillcolor="#181818"];
+pending [label="pending\n(waiting for review)"]; confirmed [label="confirmed"]; rejected [label="rejected\n(kept 30 days)", fillcolor="#edeeed"];
+issued [label="issued\n(sealed)", fillcolor="#d9f2ea", color="#007a63"]; paid [label="paid", fillcolor="#d9f2ea", color="#007a63"]; withdrawn [label="withdrawn", fillcolor="#edeeed"];
+open [label="dispute: open", fillcolor="#dfe9f7", color="#2f5f9e"]; upheld [label="dispute: upheld\n(citation stands)", fillcolor="#dfe9f7", color="#2f5f9e"]; accepted [label="dispute: accepted\n(citation withdrawn)", fillcolor="#dfe9f7", color="#2f5f9e"]; moot [label="dispute: moot", fillcolor="#dfe9f7", color="#2f5f9e"];
+hand [label="filed by officer", fillcolor="#fde7da", color="#c2551c"];
+start -> pending [label="rule engine finds a case"]; hand -> pending [label="same pipeline", style=dashed];
+pending -> confirmed [label="officer confirms\nor AI auto-confirms"]; pending -> rejected [label="officer rejects"];
+confirmed -> issued [label="citation made"]; issued -> paid [label="driver pays"]; issued -> withdrawn [label="admin withdraws\n(reason)"];
+issued -> open [label="driver disputes"]; open -> upheld [label="officer decides"]; open -> accepted [label="officer decides"]; open -> moot [label="citation withdrawn first"];
+accepted -> withdrawn; upheld -> paid [label="payable again"];
+}

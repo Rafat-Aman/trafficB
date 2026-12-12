@@ -1,0 +1,23 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=TB; nodesep=0.5;
+start [label="Case from the rule engine\n(V1 to V13)", fillcolor="#edeeed"];
+ai [label="AI check reads photos + facts"];
+q1 [label="Verdict is\n\"violation\"?", shape=diamond, style=filled, fillcolor="#fde7da", color="#c2551c"];
+q2 [label="Confidence at or above\nthe set level?", shape=diamond, style=filled, fillcolor="#fde7da", color="#c2551c"];
+q3 [label="Plate read,\nno AI error?", shape=diamond, style=filled, fillcolor="#fde7da", color="#c2551c"];
+auto [label="AI issues the citation\n(sealed, recorded as \"AI check\")", fillcolor="#d9f2ea", color="#007a63", penwidth=2];
+pol [label="Goes to police review\n(officer in the camera's area)", fillcolor="#fde7da", color="#c2551c", penwidth=2];
+pnv [label="Goes to police, labelled\n\"probably not a violation\"\n(nothing dropped silently)", fillcolor="#fde7da", color="#c2551c"];
+off [label="Officer confirms or rejects", shape=diamond, style=filled, fillcolor="#fde7da", color="#c2551c"];
+iss [label="Citation issued by officer", fillcolor="#d9f2ea", color="#007a63"]; rej [label="Case closed as rejected", fillcolor="#edeeed"];
+hand [label="Officer files a case by hand\n(marked \"filed by officer\")", fillcolor="#dfe9f7", color="#2f5f9e"];
+disp [label="Driver disputes within 30 days", fillcolor="#dfe9f7", color="#2f5f9e"]; dec [label="Another officer or admin decides\n(not the one who issued it)", fillcolor="#fde7da", color="#c2551c"];
+start -> ai; ai -> q1; q1 -> q2 [label="yes"]; q1 -> pnv [label="no"]; q1 -> pol [label="unsure"];
+q2 -> q3 [label="yes"]; q2 -> pol [label="no"]; q3 -> auto [label="yes"]; q3 -> pol [label="no"];
+pol -> off; pnv -> off; off -> iss [label="confirm"]; off -> rej [label="reject"];
+hand -> off [label="same case pipeline", style=dashed];
+auto -> disp [style=dashed, label="if driver disagrees"]; iss -> disp [style=dashed]; disp -> dec;
+}

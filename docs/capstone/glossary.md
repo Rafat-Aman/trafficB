@@ -1,0 +1,33 @@
+# Glossary (plain English)
+
+- **AI check.** The vision-language model's review of a case. It says violation, not a violation, or unsure.
+- **Auto-issue.** The system issues a citation without an officer, only when the AI is confident and the plate was read.
+- **BoT-SORT / ByteTrack.** Methods that keep one ID on a vehicle from frame to frame in one camera.
+- **Calibration.** Working out how picture pixels map to metres on the road. Here it uses painted lane lines.
+- **Caddy.** The program that handles HTTPS in front of our web app.
+- **CityFlow, AI City Challenge.** A public vehicle-tracking benchmark and contest, on US roads.
+- **Citation.** The notice sent to a driver. Sealed with SHA-256 hashes of its evidence.
+- **CNG.** A three-wheeled auto-rickshaw that runs on compressed natural gas.
+- **Corridor.** The stretch of New Airport Road from Kuril to Shewra to Kurmitola.
+- **Detection.** Finding vehicles in a frame and naming their class.
+- **Dispute.** A driver's challenge to a citation, within 30 days. Another officer or an admin decides.
+- **Footbridge camera.** A phone held on a pedestrian bridge above the road.
+- **fps.** Frames per second.
+- **GPU.** A graphics card used for fast video analysis. Ours is rented (Runpod) or the laptop's GTX 1650.
+- **Harvest.** The first pass over a video: detect, track, and keep crops.
+- **Homography.** A map between two views of a flat surface, such as the road.
+- **IDF1, MOTA.** Scores for tracking accuracy. Not measured by us on real footage.
+- **LAPJV.** The Jonker-Volgenant method for the best one-to-one assignment. It matches vehicles between cameras.
+- **mAP.** Mean average precision, a detection score. Not measured for our detector.
+- **OCR.** Reading text from a picture. Here: reading a number plate.
+- **Precision.** Of the links or alerts the system made, the share that were right.
+- **Recall.** Of the true cases, the share the system found.
+- **Re-identification (re-ID).** Recognising the same vehicle in another camera by how it looks.
+- **Runpod Serverless.** A rented GPU that starts for a job and stops after it.
+- **SHA-256.** A fingerprint of a file. If the file changes, the fingerprint changes.
+- **SQLite.** The small database file behind the website.
+- **Synthetic.** Made by a simulator we wrote, not measured on real traffic.
+- **Tracklet.** One vehicle's pass through one camera.
+- **VeRi-Wild.** A large public vehicle re-ID dataset from Chinese city cameras. Research use only.
+- **VLM.** Vision-language model: reads pictures and text and writes an answer.
+- **Wilson interval.** A range that shows how sure a percentage is, given how few cases it rests on.

@@ -1,0 +1,11 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=TB; node [width=1.6]; nodesep=0.5; ranksep=0.9;
+{rank=same; a; b; c; d;}
+{rank=same; e; f; g; h;}
+a [label="1 Harvest\nYOLO + BoT-SORT"]; b [label="2 Stabilise\nORB + homography"]; c [label="3 Lane calibration\nfrom road paint\nor OpenStreetMap"]; d [label="4 Vehicle paths\nKalman + RTS"]; e [label="5 Re-ID vectors\nVeRi-Wild, 256 px\ncentre + whiten 256"]; f [label="6 Cross-camera\nmatching\nLAPJV + veto"]; g [label="7 Export\nvehicles, links, stats"]; h [label="8 3D page\nthree.js", fillcolor="#d9f2ea", color="#007a63"];
+a -> b [label="boxes, 6 best crops"]; b -> c [label="steady frames"]; c -> d [label="pixels to metres"]; a -> e [label="crops", style=dashed]; d -> f [label="paths on one clock"]; e -> f [label="appearance"]; f -> g [label="one id per vehicle"]; g -> h [label="JSON + video"];
+note [shape=note, style=filled, fillcolor="#fde7da", color="#c2551c", label="Lanes come from paint only,\nnever from vehicle behaviour"]; c -> note [style=dotted, arrowhead=none];
+}

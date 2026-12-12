@@ -1,0 +1,14 @@
+digraph G {
+graph [fontname="DejaVu Sans", bgcolor="#ffffff", pad=0.3, nodesep=0.35, ranksep=0.5, fontcolor="#181818", fontsize=13];
+node [fontname="DejaVu Sans", fontsize=12, shape=box, style="filled", fillcolor="#dfe9f7", color="#878887", fontcolor="#181818", penwidth=1.3, margin="0.18,0.10"];
+edge [fontname="DejaVu Sans", fontsize=10, color="#2f5f9e", fontcolor="#2f5f9e", arrowsize=0.8, penwidth=1.2];
+rankdir=TB; node [width=1.7]; nodesep=0.5; ranksep=0.9;
+{rank=same; v; h; r; p;}
+{rank=same; e; q; d; ci; }
+{rank=same; dr;}
+v [label="Video"]; h [label="Harvest\nYOLO + BoT-SORT"]; c [label="Camera zones\nfrom road paint"]; r [label="Rule engine\nV1 to V13"]; p [label="Plate reading\nOCR v4"]; e [label="Evidence\nstill, crop, 10 s clip"];
+q [label="AI check\nQwen3-VL-Plus"]; d [label="Decision\nauto-issue or police", shape=diamond, style="filled", fillcolor="#fde7da", color="#c2551c"]; ci [label="Citation\nsealed (SHA-256)", fillcolor="#fde7da", color="#c2551c"]; dr [label="Driver portal\nview, pay, dispute"];
+v -> h [label="frames"]; h -> r [label="tracks"]; c -> r [label="zones, lines", style=dashed]; h -> p [label="plate crops"];
+r -> e [label="candidate case"]; p -> e [label="plate text + confidence"]; e -> q [label="2 photos + facts"]; q -> d [label="verdict, confidence"];
+d -> ci [label="issue"]; ci -> dr [label="notice"];
+}

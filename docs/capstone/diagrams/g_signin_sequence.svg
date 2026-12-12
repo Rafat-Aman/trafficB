@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="700" viewBox="0 0 900 700" font-family="DejaVu Sans, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#2f5f9e"/></marker></defs>
+<rect width="900" height="700" fill="#ffffff"/>
+<text x="450" y="26" text-anchor="middle" font-size="16" font-weight="600" fill="#181818">Sign-in and access control</text>
+<rect x="30" y="42" width="120" height="34" fill="#dfe9f7" stroke="#2f5f9e" stroke-width="1.3"/><text x="90" y="64" text-anchor="middle" font-size="13" fill="#181818">Browser</text>
+<line x1="90" y1="76" x2="90" y2="630" stroke="#878887" stroke-dasharray="5 4"/>
+<rect x="200" y="42" width="120" height="34" fill="#dfe9f7" stroke="#2f5f9e" stroke-width="1.3"/><text x="260" y="64" text-anchor="middle" font-size="13" fill="#181818">Caddy</text>
+<line x1="260" y1="76" x2="260" y2="630" stroke="#878887" stroke-dasharray="5 4"/>
+<rect x="390" y="42" width="120" height="34" fill="#dfe9f7" stroke="#2f5f9e" stroke-width="1.3"/><text x="450" y="64" text-anchor="middle" font-size="13" fill="#181818">FastAPI app</text>
+<line x1="450" y1="76" x2="450" y2="630" stroke="#878887" stroke-dasharray="5 4"/>
+<rect x="580" y="42" width="120" height="34" fill="#dfe9f7" stroke="#2f5f9e" stroke-width="1.3"/><text x="640" y="64" text-anchor="middle" font-size="13" fill="#181818">Google</text>
+<line x1="640" y1="76" x2="640" y2="630" stroke="#878887" stroke-dasharray="5 4"/>
+<rect x="750" y="42" width="120" height="34" fill="#dfe9f7" stroke="#2f5f9e" stroke-width="1.3"/><text x="810" y="64" text-anchor="middle" font-size="13" fill="#181818">Database</text>
+<line x1="810" y1="76" x2="810" y2="630" stroke="#878887" stroke-dasharray="5 4"/>
+<line x1="90" y1="104" x2="260" y2="104" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="175.0" y="98" text-anchor="middle" font-size="11.5" fill="#181818">1  GET page (HTTPS)</text>
+<line x1="260" y1="142" x2="450" y2="142" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="355.0" y="136" text-anchor="middle" font-size="11.5" fill="#181818">2  forward to 127.0.0.1:8000</text>
+<line x1="450" y1="180" x2="90" y2="180" stroke="#2f5f9e" stroke-width="1.3" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="270.0" y="174" text-anchor="middle" font-size="11.5" fill="#181818">3  page shell (public: landing + map)</text>
+<line x1="90" y1="218" x2="640" y2="218" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="365.0" y="212" text-anchor="middle" font-size="11.5" fill="#181818">4  user chooses Sign in with Google</text>
+<line x1="640" y1="256" x2="90" y2="256" stroke="#2f5f9e" stroke-width="1.3" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="365.0" y="250" text-anchor="middle" font-size="11.5" fill="#181818">5  signed ID token</text>
+<line x1="90" y1="294" x2="450" y2="294" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="270.0" y="288" text-anchor="middle" font-size="11.5" fill="#181818">6  POST token (through Caddy)</text>
+<line x1="450" y1="332" x2="640" y2="332" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="545.0" y="326" text-anchor="middle" font-size="11.5" fill="#181818">7  check token signature, audience</text>
+<line x1="640" y1="370" x2="450" y2="370" stroke="#2f5f9e" stroke-width="1.3" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="545.0" y="364" text-anchor="middle" font-size="11.5" fill="#181818">8  verified address</text>
+<path d="M450 408 h45 v18 h-45" fill="none" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="504" y="421" font-size="11.5" fill="#181818">9  address on a list? admin, police, driver</text>
+<line x1="450" y1="448" x2="810" y2="448" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="630.0" y="442" text-anchor="middle" font-size="11.5" fill="#181818">10  create or update user, write audit row</text>
+<line x1="450" y1="486" x2="90" y2="486" stroke="#2f5f9e" stroke-width="1.3" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="270.0" y="480" text-anchor="middle" font-size="11.5" fill="#181818">11  session cookie, role, or 'invite-only' refusal</text>
+<line x1="90" y1="524" x2="450" y2="524" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="270.0" y="518" text-anchor="middle" font-size="11.5" fill="#181818">12  GET /api/... with cookie</text>
+<path d="M450 562 h45 v18 h-45" fill="none" stroke="#2f5f9e" stroke-width="1.3" marker-end="url(#a)"/>
+<text x="504" y="575" font-size="11.5" fill="#181818">13  public list? session valid? role allowed?</text>
+<line x1="450" y1="602" x2="90" y2="602" stroke="#2f5f9e" stroke-width="1.3" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="270.0" y="596" text-anchor="middle" font-size="11.5" fill="#181818">14  data (no-store) or 401 / 403</text>
+<rect x="20" y="640" width="860" height="38" fill="#fde7da" stroke="#c2551c"/><text x="450" y="663" text-anchor="middle" font-size="12" fill="#181818">Unknown /api paths are refused unless on the public allow-list (the guard fails shut). If an address is on two lists, admin wins.</text>
+</svg>

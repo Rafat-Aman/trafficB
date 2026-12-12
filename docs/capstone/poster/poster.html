@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>AI Traffic Surveillance System for Dhaka City - poster draft</title>
+<style>
+/* Size: change --W and --H and the @page line together (A1 portrait 594 x 841 mm). A0 = 841 x 1189. */
+:root{--W:594mm;--H:841mm;--ink:#181818;--sec:#444444;--green:#007a63;--blue:#2f5f9e;--orange:#c2551c;--bg:#ffffff;--card:#ffffff;--soft:#d9f2ea;--bluesoft:#dfe9f7;--orsoft:#fde7da;--grey:#edeeed;--line:#2f5f9e}
+@page{size:594mm 841mm;margin:0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#fff}
+body{width:var(--W);height:var(--H);font-family:"Noto Sans",sans-serif;color:var(--ink);font-size:23pt;line-height:1.25;overflow:hidden}
+.poster{width:var(--W);height:var(--H);background:var(--bg);padding:14mm;display:grid;grid-template-rows:auto 1fr auto;gap:10mm}
+header{background:#fff;color:var(--ink);border-bottom:2mm solid var(--blue);padding:6mm 6mm 8mm;display:grid;grid-template-columns:48mm 1fr 48mm;gap:10mm;align-items:center}
+header h1{margin:0;font-family:"Noto Serif","DejaVu Serif",serif;font-size:54pt;line-height:1.08}
+header .sub{font-size:28pt;margin-top:4mm;opacity:.95}
+header .team{font-size:24pt;margin-top:5mm;opacity:.95}
+.ph{border:1.5mm dashed var(--blue);color:var(--blue)!important;border-radius:5mm;height:40mm;display:grid;place-items:center;text-align:center;font-size:16pt;padding:2mm;color:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10mm;min-height:0}
+.col{display:flex;flex-direction:column;gap:10mm;min-height:0}
+section{background:var(--card);border:.6mm solid var(--line);border-radius:2mm;padding:8mm 9mm;display:flex;flex-direction:column;gap:5mm;min-height:0}
+section h2{margin:0;font-family:"Noto Serif","DejaVu Serif",serif;font-size:38pt;color:var(--ink);line-height:1.1;border-bottom:.8mm solid var(--ink);padding-bottom:2mm}
+section p{margin:0}
+section.dark{background:var(--bluesoft);border-color:var(--blue)}
+ul{margin:0;padding-left:9mm}li{margin:1.5mm 0}
+img{max-width:100%;display:block;border-radius:3mm}
+.cap{font-size:18pt;color:var(--sec);line-height:1.25}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:6mm}
+.big div{background:var(--grey);border-radius:2mm;padding:5mm 6mm}
+.big b{display:block;white-space:nowrap;font-size:50pt;line-height:1;color:var(--blue)}
+.big span{font-size:22pt;color:var(--ink)}
+.qr{border:1.5mm dashed var(--blue);border-radius:4mm;width:62mm;height:62mm;display:grid;place-items:center;text-align:center;font-size:16pt;color:var(--sec);flex:none}
+.live{display:flex;gap:7mm;align-items:center}
+.status{font-size:18pt;background:var(--orsoft);border:.5mm solid var(--orange);border-radius:1mm;padding:3mm 4mm}
+footer{display:flex;justify-content:space-between;gap:10mm;font-size:20pt;color:var(--sec);align-items:flex-end}
+footer .ph{border-color:var(--line);color:var(--sec);width:60mm;height:26mm;flex:none}
+.stack{display:flex;flex-direction:column;gap:3mm}.layer{background:var(--bluesoft);border:.6mm solid var(--blue);padding:3mm 4mm;font-size:19pt;line-height:1.2}.layer b{color:var(--blue)}.layer.o{background:var(--orsoft);border-color:var(--orange)}.layer.g{background:var(--soft);border-color:var(--green)}.arrow{text-align:center;color:var(--blue);line-height:.6;font-size:18pt}
+.steps{display:flex;flex-direction:column;gap:3mm}.steps div{background:var(--bluesoft);border-left:3mm solid var(--blue);padding:3mm 4mm}.steps div.o{background:var(--orsoft);border-color:var(--orange)}.steps div.g{background:var(--soft);border-color:var(--green)}
+table{border-collapse:collapse;width:100%;font-size:20pt}td,th{border:.5mm solid var(--blue);padding:2mm 3mm;text-align:left;vertical-align:top}th{background:var(--bluesoft)}</style></head><body><div class="poster">
+<header>
+ <img src="NSU.png" alt="North South University logo" style="width:44mm;height:44mm;border-radius:0">
+ <div><h1>An Explainable, Low-Cost AI System for Traffic Enforcement and City-Wide Vehicle Tracking in Dhaka</h1>
+ <div class="sub">Dhaka traffic: from video to evidence, with people in the loop</div>
+ <div class="team">Md Rafat Aman &middot; Shihab Al Rezwan &middot; Md. Istiaque Khan &middot; Rifa Rahanuma &middot; IDs: [add] &middot; CSE499 Group 05<br>Supervisor: Dr. Salekul Islam (SLE), Department of ECE, North South University &middot; December 2026</div></div>
+ <div class="ph">LOGO<br>(department, optional)</div>
+</header>
+<div class="grid">
+<div class="col">
+ <section><h2>The problem</h2>
+  <p><b>With low resources and inexpensive cameras, can we make an AI traffic monitoring system in Dhaka with auto citation, explanation, a vision-language model (VLM), city-wide tracking and the other features we set out to build?</b></p></section>
+ <section><h2>What we recorded</h2>
+  <ul><li>Number-plate footage at the 300 Feet (Purbachal) flyover and the Kuril flyover (8K phone videos)</li><li>City-wide tracking demo: three footbridge cameras (Kuril, Shewra, Kurmitola) filmed at the same time, 7 recordings, 53 minutes</li></ul></section>
+ <section><h2>How a case works</h2>
+  <div class="steps"><div>1. Video is uploaded; the GPU finds vehicles and rule breaks</div><div>2. The plate is read; evidence is saved</div><div class="o">3. The AI reviews the photos and facts</div><div class="g">4. Confident verdict and confident plate: the AI issues the citation</div><div class="o">5. Anything else goes to a police officer</div></div>
+  <p>Officers review the rest and decide disputes. Drivers can dispute within 30 days.</p></section>
+ <section><h2>Who sees what</h2>
+  <table><tr><th>Who</th><th>Can do</th></tr><tr><td>Visitor</td><td>Landing page and map</td></tr><tr><td>Driver</td><td>Own citations; pay; dispute</td></tr><tr><td>Police</td><td>Review cases and disputes; file by hand; look up vehicles</td></tr><tr><td>Admin</td><td>Everything; adds users; supervises police</td></tr></table>
+  <div class="cap">Google sign-in, invite-only. Police portal is designed, not built.</div></section>
+</div>
+<div class="col">
+ <section class="dark"><h2>The whole system</h2><div class="stack">
+  <div class="layer"><b>Cameras:</b> inexpensive phones on footbridges and flyovers</div><div class="arrow">&#9660;</div>
+  <div class="layer"><b>Upload:</b> through the web site</div><div class="arrow">&#9660;</div>
+  <div class="layer"><b>Web server:</b> Azure VM, Caddy (HTTPS), FastAPI</div><div class="arrow">&#9660;</div>
+  <div class="layer g"><b>SQLite database:</b> cases, citations, vehicles, accounts, audit log</div><div class="arrow">&#9660;</div>
+  <div class="layer"><b>Pages:</b> HTML/JS, three.js 3D, Leaflet and OpenStreetMap</div><div class="arrow">&#9660;</div>
+  <div class="layer o"><b>GPU jobs (Runpod serverless):</b> YOLOv8s (16 classes), BoT-SORT / ByteTrack, plate detector + Bangla OCR, rule engine V1-V13, fast-reid re-ID</div><div class="arrow">&#9660;</div>
+  <div class="layer o"><b>AI review:</b> Qwen3-VL-Plus on Alibaba Model Studio (cloud); local Qwen3-VL 2B/8B as offline fallback</div><div class="arrow">&#9660;</div>
+  <div class="layer g"><b>Storage (Oracle Object Storage):</b> database copy every 15 min, hourly backup, corridor data</div><div class="arrow">&#9660;</div>
+  <div class="layer"><b>People:</b> Google sign-in for admin, police, driver; public visitors</div>
+  <div class="cap">One system, two setups. Lab setup: NestJS, Next.js, MongoDB, SSLCommerz. Public setup: the stack above, at trafficbd.me.</div></div></section>
+ <section class="dark"><h2>Three-camera corridor</h2>
+  <p>Each vehicle keeps one ID from camera to camera. Lanes come from road paint only.</p>
+  <img src="../screenshots/corridor_overview.png" alt="3D corridor"><div class="cap">The road rebuilt in 3D. Gaps between cameras are estimated. Plates masked.</div></section>
+</div>
+<div class="col">
+ <section><h2>Results</h2>
+  <p class="cap"><b>Number plates: 300 Feet (Purbachal) and Kuril flyovers, 8K phone video</b></p>
+  <div class="big"><div><b>85.9%</b><span>of readable plates read right (355 plates, Bangla OCR)</span></div><div><b>78%</b><span>of plates read at 120 fps, against 18% at 30 fps (plates 80 px or wider)</span></div></div>
+  <p class="cap"><b>City-wide tracking: Kuril, Shewra, Kurmitola footbridges</b></p>
+  <div class="big"><div><b>2,809</b><span>vehicles followed; 752 seen by all three</span></div><div><b>82-89%</b><span>of links right between neighbouring cameras (74% end to end)</span></div></div>
+  <div class="cap">Tracking checked against number-plate reads, mostly cars.</div></section>
+ <section><h2>Not yet measured</h2>
+  <ul><li>Detector on a separate Dhaka test set</li><li>Each rule on real footage</li><li>AI review accuracy</li></ul></section>
+ <section class="dark"><h2>Live system</h2>
+  <div class="live"><div class="qr">QR CODE<br>to https://trafficbd.me<br>(add before printing)</div><div><p><b>trafficbd.me</b></p><p>Landing page and map are open. Sign in for the rest.</p></div></div>
+  <div class="status">Under construction: police and driver portals, dashboard.</div></section>
+ <section><h2>Next</h2>
+  <ul><li>Impact as delay, from real travel times between cameras</li><li>Find bus stops and road signs automatically; tell a bus stop from lane blocking</li><li>Future: congestion map, ambulance priority, RL signal control</li><li>Signal optimiser: simulation only, as built</li></ul></section>
+</div>
+</div>
+<footer><div>Acknowledgements: Dr. Salekul Islam, [OTHERS]. Corridor re-ID: fast-reid with VeRi-Wild weights (research use). Map: OpenStreetMap contributors.<br>Source and status of every number: docs/capstone/facts.md (sections 5, 11 and 12)</div><div class="ph">LOGO / SPONSOR</div></footer>
+</div></body></html>
