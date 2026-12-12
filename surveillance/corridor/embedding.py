@@ -1,13 +1,21 @@
 """One appearance vector, a colour name and two thumbnails per vehicle track (GPU stage, after the harvest).
 
 Input: the crops the corridor consumer kept (<cache>/corridor/crops/, at most 6 per track, clearest first).
-The vector is the team's vehicle ReID network (surveillance/reid_backbone.py: ResNet50-IBN-a trained on CityFlowV2 +
-VehicleX, 2048 numbers, the crop and its mirror image added, as in training), run on every kept crop; the track's
-vector is the quality-weighted mean of its crops' vectors, L2-normalised. Averaging several views of one vehicle is
-the usual way to make a track vector steadier than any single crop.
+The vector comes from a vehicle ReID network with the ResNet50-IBN-a layout of surveillance/reid_backbone.py (2048
+numbers, the crop and its mirror image added, as in training), run on every kept crop; the track's vector is the
+quality-weighted mean of its crops' vectors, L2-normalised. Averaging several views of one vehicle is the usual way to
+make a track vector steadier than any single crop. Which network (`weights`):
+
+    veriwild  fast-reid's VERI-Wild model (BoT, R50-IBN-a, GeM pooling, 256 px), converted to the team's format by
+              `tools/reid_lab.py convert-fastreid`. Measured better than the team's on this road, inside the full
+              matcher (docs/REID_DHAKA.md). Its training data (VERI-Wild) is licensed for research only.
+    team      the team's network (CityFlowV2 + VehicleX, 320 px), models/reid/.
+
+The model's name is stored in reid.npz (`model`): the duplicate / fragment limits in trajectories.py depend on it,
+because cosines are not on the same scale across networks.
 
 Writes <cache>/corridor/:
-    reid.npz          tids (int32), vecs (float16, n x 2048, unit length), n_crops (int16)
+    reid.npz          tids (int32), vecs (float16, n x 2048, unit length), n_crops (int16), model ("veriwild"/"team")
     track_info.json   {tid: {"colour", "colour_share", "n_crops", "thumbs": [file, ...], "crop_frames": [...]}}
     thumbs/<tid>_<k>.jpg  the K best crops, long side THUMB_SIDE (for the viewer and the by-eye check page)
 """
@@ -25,13 +33,18 @@ THUMBS = 2
 THUMB_SIDE = 256
 
 
+def model_name(weights_file):
+    return "veriwild" if "veriwild" in Path(weights_file).name.lower() else "team"
+
+
 def _model(device, weights=None):
     import torch
     from surveillance import reid_backbone as RB
     from surveillance.embed import weights_path
     w = Path(weights) if weights else weights_path()
     if w is None or not Path(w).is_file():
-        raise FileNotFoundError("no ReID weights in models/reid/ (reid_resnet50_ibn_a_320_syn_exclS02.pth)")
+        raise FileNotFoundError(f"no ReID weights at {w} (team: models/reid/reid_resnet50_ibn_a_320_syn_exclS02.pth; "
+                                "VERI-Wild: tools/reid_lab.py convert-fastreid)")
     model = RB.load(w).to(device).eval()
     model = model.to(memory_format=torch.channels_last)
     return model, Path(w).name
@@ -44,7 +57,8 @@ def _embed(model, crops, device, batch=64):
     out = []
     with torch.inference_mode():
         for i in range(0, len(crops), batch):
-            x = torch.from_numpy(RB.prepare(crops[i:i + batch])).to(device)
+            # each network at the input size it was trained at (team 320 px, VERI-Wild 256 px; stored in the file)
+            x = torch.from_numpy(RB.prepare(crops[i:i + batch], getattr(model, "size", RB.SIZE))).to(device)
             x = x.contiguous(memory_format=torch.channels_last)
             f = model(x)
             f = F.normalize(f + model(torch.flip(x, dims=[3])), dim=1)
@@ -61,7 +75,7 @@ def run(cache_dir, device=None, batch=64, weights=None, log=print):
     if not idx.exists():
         raise FileNotFoundError(f"{idx}: run the harvest with the corridor consumer first")
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    torch.backends.cudnn.benchmark = True        # one fixed input size (320 x 320): let cuDNN pick the fastest kernels
+    torch.backends.cudnn.benchmark = True        # one fixed input size per network: let cuDNN pick the fastest kernels
     model, wname = _model(device, weights)
     by = defaultdict(list)
     for line in open(idx):
@@ -141,9 +155,11 @@ def run(cache_dir, device=None, batch=64, weights=None, log=print):
             flush()
     flush()
     pool.shutdown()
-    np.savez_compressed(d / "reid.npz", tids=np.array(tids, np.int32), vecs=vecs, n_crops=ncrops)
+    np.savez_compressed(d / "reid.npz", tids=np.array(tids, np.int32), vecs=vecs, n_crops=ncrops,
+                        model=np.array(model_name(wname)))
     (d / "track_info.json").write_text(json.dumps(info, separators=(",", ":")) + "\n")
     summary = {"tracks": len(tids), "with_vector": int((ncrops > 0).sum()), "device": device, "weights": wname,
+               "model": model_name(wname),
                "seconds": round(time.time() - t0, 1)}
     (d / "embed.json").write_text(json.dumps(summary, indent=1) + "\n")
     log(f"[corridor embed] {summary}")

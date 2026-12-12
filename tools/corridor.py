@@ -639,9 +639,28 @@ def cmd_harvest(a):
     return 1 if res.get("errors") else 0
 
 
+VERIWILD_WEIGHTS = DEFAULT_DATA / "corridor" / "reid_lab" / "candidates" / "reid_veriwild_bot_r50ibn_256.pth"
+
+
+def reid_weights(choice):
+    """--weights: 'auto' (the VERI-Wild network when its converted file is here, else the team's), 'veriwild',
+    'team', or a path. The VERI-Wild file stays in the git-ignored dataset folder: research-only training data, and
+    the website never runs it (deploy/push.sh does not copy dataset11december/)."""
+    if choice == "team":
+        return None
+    if choice == "veriwild" or (choice == "auto" and VERIWILD_WEIGHTS.is_file()):
+        if not VERIWILD_WEIGHTS.is_file():
+            raise SystemExit(f"{VERIWILD_WEIGHTS} missing: run tools/reid_lab.py convert-fastreid first")
+        return str(VERIWILD_WEIGHTS)
+    if choice == "auto":
+        print("ReID: the VERI-Wild file is not here; using the team's network")
+        return None
+    return choice
+
+
 def cmd_embed(a):
     from surveillance.corridor import embedding
-    embedding.run(a.out, device=a.device, batch=a.batch)
+    embedding.run(a.out, device=a.device, batch=a.batch, weights=reid_weights(a.weights))
 
 
 def main(argv=None):
@@ -752,6 +771,7 @@ def main(argv=None):
     s.add_argument("--out", required=True)
     s.add_argument("--device", default=None)
     s.add_argument("--batch", type=int, default=64)
+    s.add_argument("--weights", default="auto", help="auto | veriwild | team | <path> (see reid_weights)")
     s.set_defaults(fn=cmd_embed)
     a = p.parse_args(argv)
     return a.fn(a) or 0

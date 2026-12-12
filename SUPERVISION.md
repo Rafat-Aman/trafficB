@@ -333,3 +333,18 @@ WP6 → WP7 → WP2 (needs engine + vlm from WP6) → WP1 (store + worker + serv
   independently; the 3D camera view lands on the real frames. Tests: `tests/test_corridor.py` (14) + public shell.
   **Docs and open items: `docs/CORRIDOR.md`.** Pending: full GPU run, accuracy numbers, Kurmitola footbridge
   confirmation, Google billing/Map Tiles API for the Google 3D view, deploy go-ahead.
+
+### 2026-12-12: corridor finished on all seven recordings; site moving to Oracle
+
+- Corridor 3D: all seven recordings processed on the laptop GPU (fp32 on the GTX 1650). Final build: 2,809 vehicles,
+  752 seen by all three cameras. Plate-checked precision / recall: Kuril → Shewra 0.82 / 0.91, Shewra → Kurmitola
+  0.89 / 0.90, Kuril → Kurmitola end to end 0.74 / 0.78. Median journeys 37 s and 27 s, about 46 km/h. The ReID
+  network is now fast-reid's VERI-Wild model (fair matcher-level test, docs/REID_DHAKA.md; research-only licence).
+- Re-ID study (docs/REID_DHAKA.md): per-recording centring, mild whitening and an appearance veto adopted; 80
+  hand-labelled non-car vehicles; k-reciprocal re-ranking and zero-shot DINOv2 / CLIP rejected.
+- Website: landing map (public; clips and 3D staff-only), Google-Maps-style 3D controls, road photos from each camera's
+  own traffic-free background instead of Google's 2.5D Dhaka tiles, vehicle detail card.
+- Hosting: Oracle Always Free network, bastion, private bucket and storage-only key created; the Arm server waits for
+  capacity in ap-singapore-2. Meanwhile the new release runs on the Azure VM, with its database copied every 15
+  minutes and its data backed up hourly into the Oracle bucket (deploy/README.md "Oracle Cloud").
+
