@@ -220,6 +220,9 @@ def make_router(current_user, require, controller="controller", admin="admin", d
         if p is None:
             raise HTTPException(404, "Not found")
         # (the /api/ guard marks every answer no-store: nothing from here stays in a cache after signing out)
-        return FileResponse(p, media_type=TYPES[p.suffix.lower()], headers={"X-Content-Type-Options": "nosniff"})
+        # X-Raw-Length: the file's size before compression. Caddy gzips JSON on the way out and drops Content-Length,
+        # so without it the page could not tell how far a download has come (the loading bar on the 3D page).
+        return FileResponse(p, media_type=TYPES[p.suffix.lower()],
+                            headers={"X-Content-Type-Options": "nosniff", "X-Raw-Length": str(p.stat().st_size)})
 
     return router

@@ -37,6 +37,65 @@ async function getJSON(name) {
 }
 const fileURL = (rel) => DATA + rel;
 
+/* ------------------------------------------------------------------ the loading card (web/corridor.html #loading)
+ * Each step has a share of the bar; the vehicle file is nearly all of it (about 12 MB before compression). Progress
+ * counts the bytes as they arrive, against the file's size: X-Raw-Length from the website (its answers are compressed,
+ * so Content-Length is gone), Content-Length from a plain file server on the laptop, neither: a moving stripe. */
+const LOAD = { share: { scene: [0, 0.05], vehicles: [0.05, 0.93], stats: [0.93, 0.97], build: [0.97, 1] }, started: 0, slowTimer: 0 };
+const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+function loadStep(step, text) {
+  const order = Object.keys(LOAD.share), at = order.indexOf(step);
+  document.querySelectorAll("#loading .load-steps li").forEach((li) => {
+    const i = order.indexOf(li.dataset.step);
+    li.classList.toggle("done", i < at); li.classList.toggle("active", i === at);
+  });
+  LOAD.started = performance.now();
+  loadBar(LOAD.share[step][0], text, "");
+  clearTimeout(LOAD.slowTimer);
+  if (step === "vehicles") LOAD.slowTimer = setTimeout(() => { const n = $("#load-note"); if (n) n.hidden = false; }, 6000);
+}
+function loadBar(frac, text, eta) {
+  const bar = $("#load-bar"), fill = $("#load-fill");
+  if (!bar || !fill) return;                    // the card was replaced (sign-in box, an error)
+  bar.classList.toggle("unknown", frac === null);
+  if (frac !== null) { fill.style.width = (frac * 100).toFixed(1) + "%"; bar.setAttribute("aria-valuenow", String(Math.round(frac * 100))); }
+  if (text !== undefined) $("#load-text").textContent = text;
+  if (eta !== undefined) $("#load-eta").textContent = eta;
+}
+function loadBytes(step, got, total) {
+  const [a, b] = LOAD.share[step];
+  if (!total) { loadBar(null, `${mb(got)} MB received`, ""); return; }
+  const f = Math.min(1, got / total), secs = (performance.now() - LOAD.started) / 1000;
+  let eta = "";
+  if (secs > 1.5 && f > 0.02 && f < 1) {
+    const left = Math.round(secs * (1 - f) / f);
+    eta = left < 5 ? "a few seconds left" : left < 60 ? `about ${Math.ceil(left / 5) * 5} s left` : `about ${Math.round(left / 60)} min left`;
+  }
+  loadBar(a + (b - a) * f, `${mb(got)} of ${mb(total)} MB`, eta);
+}
+/* getJSON with the bytes counted as they arrive (falls back to res.json() where a browser cannot stream a body) */
+async function getJSONLoading(name, step) {
+  const url = DATA + name;
+  const viaGate = DATA.startsWith("/api/") && window.AuthGate;
+  const res = viaGate ? await window.AuthGate.fetch(url) : await fetch(url, { cache: "no-cache" });
+  if (!res || !res.ok) throw new Error(`${name}: ${res ? res.status : "refused (sign in)"}`);
+  const total = +res.headers.get("X-Raw-Length") || (res.headers.get("Content-Encoding") ? 0 : +res.headers.get("Content-Length")) || 0;
+  if (!res.body || !res.body.getReader) return res.json();
+  const reader = res.body.getReader(), parts = [];
+  let got = 0, shown = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value); got += value.length;
+    if (got - shown > 65536) { shown = got; loadBytes(step, got, total); }
+  }
+  loadBytes(step, got, total || got);
+  const all = new Uint8Array(got);
+  let o = 0;
+  for (const p of parts) { all.set(p, o); o += p.length; }
+  return JSON.parse(new TextDecoder().decode(all));
+}
+
 /* ------------------------------------------------------------------ corridor geometry (the OSM way) */
 class Line {
   constructor(pts) {
@@ -916,7 +975,8 @@ async function main() {
     if (me.role === "driver") { location.href = "/portal"; return; }
   }
   try {
-    sceneData = await getJSON("scene.json");
+    loadStep("scene", "Road and cameras");
+    sceneData = await getJSONLoading("scene.json", "scene");
   } catch (e) {
     $("#loading").textContent = `Could not load the corridor (${e.message}).`; return;
   }
@@ -924,9 +984,13 @@ async function main() {
   corridorOnly(sceneData);
   world = buildWorld(sceneData);
   themeWorld(document.body.classList.contains("day"));
-  try { vehicles = prepVehicles((await getJSON("vehicles.json")).vehicles); } catch (e) { toast(`No vehicles: ${e.message}`); }
+  loadStep("vehicles", "Vehicles");
+  try { vehicles = prepVehicles((await getJSONLoading("vehicles.json", "vehicles")).vehicles); } catch (e) { toast(`No vehicles: ${e.message}`); }
   makeBeacons(Math.max(1, vehicles.length));
-  try { stats = await getJSON("stats.json"); } catch (e) { stats = null; }
+  loadStep("stats", "Statistics");
+  try { stats = await getJSONLoading("stats.json", "stats"); } catch (e) { stats = null; }
+  loadStep("build", `${vehicles.length.toLocaleString("en")} vehicles`);
+  await new Promise((r) => requestAnimationFrame(() => r()));     // let the card show the last step before the busy part
   setupTimeline(); setupVideos(); renderStats(); setupMinimap();
   // start: the first moment all three cameras record, looking down on Shewra (or on ?focus=<camera>: the landing
   // map opens the 3D at the camera that was tapped)
@@ -980,7 +1044,8 @@ async function main() {
   }
   if (PARAMS.has("stats")) $("#stats").classList.remove("hidden");
   if (PARAMS.has("google")) setGoogle(true);
-  $("#loading").classList.add("hidden");
+  // the loading card stays up until the first frame is on screen: that frame compiles every shader and can take seconds
+  let firstFrame = true;
   let last = performance.now(), hudTick = 0;
   const loop = (now) => {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -994,6 +1059,7 @@ async function main() {
     }
     if ((hudTick += dt) > 0.15) { hudTick = 0; updateHud(T); updatePath(T); drawMinimap(); $("#head").style.left = `${100 * T / duration}%`; if (!$("#videos").classList.contains("hidden")) { syncVideos(); drawBoxesAll(); } }
     renderer.render(scene, camera);
+    if (firstFrame) { firstFrame = false; $("#loading").classList.add("hidden"); }
     requestAnimationFrame(loop);
   };
   updateHud(T, true); syncVideos(true);
@@ -1003,6 +1069,7 @@ async function main() {
     const w = +(PARAMS.get("w") || window.innerWidth), h = +(PARAMS.get("h") || window.innerHeight);
     renderer.setPixelRatio(1); renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
     if (mode === "camera") cameraView();
+    $("#loading").classList.add("hidden");
     await renderClip(); return;
   }
   requestAnimationFrame(loop);

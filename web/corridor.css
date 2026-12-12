@@ -118,6 +118,31 @@ body.day .track .head { background: #111; }
 .attrib { position: fixed; left: 14px; bottom: 66px; font-size: 10px; color: var(--dim); z-index: 3; }
 .attrib a { color: var(--dim); }
 .loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 18px; color: var(--dim); background: var(--bg); z-index: 9; }
+/* the loading card: what is coming, how far it has come, about how long is left */
+.load-card { width: min(420px, calc(100vw - 32px)); padding: 22px 22px 18px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 16px; font-size: 14px; color: var(--fg); }
+.load-title { font-size: 18px; font-weight: 650; }
+.load-sub { color: var(--dim); font-size: 12px; margin-top: 2px; }
+.load-steps { list-style: none; margin: 16px 0 14px; padding: 0; display: grid; gap: 8px; }
+.load-steps li { display: flex; align-items: center; gap: 10px; color: var(--dim); }
+.load-steps li::before { content: ""; width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid var(--line); }
+.load-steps li.active { color: var(--fg); }
+.load-steps li.active::before { border-color: var(--accent); border-right-color: transparent; animation: load-spin 0.9s linear infinite; }
+.load-steps li.done { color: var(--fg); }
+.load-steps li.done::before { border-color: var(--seen); background: var(--seen); box-shadow: inset 0 0 0 2px var(--panel); }
+.load-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; position: relative; }
+.load-bar span { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--accent); border-radius: 3px; transition: width 0.25s ease-out; }
+.load-bar.unknown span { width: 30%; animation: load-slide 1.4s ease-in-out infinite; }
+.load-meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; font-size: 12px; color: var(--dim);
+  font-variant-numeric: tabular-nums; }
+.load-note { margin: 12px 0 0; font-size: 12px; color: var(--dim); }
+@keyframes load-spin { to { transform: rotate(360deg); } }
+@keyframes load-slide { 0% { left: -30%; } 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .load-steps li.active::before { animation: none; border-right-color: var(--accent); }
+  .load-bar.unknown span { animation: none; width: 100%; opacity: 0.5; }
+  .load-bar span { transition: none; }
+}
 .toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); padding: 8px 14px; background: var(--panel-2);
   border: 1px solid var(--line); border-radius: 10px; z-index: 8; }
 .label3d { position: absolute; pointer-events: none; font: 600 11px var(--font); color: #fff; text-shadow: 0 1px 2px #000;
