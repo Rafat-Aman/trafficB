@@ -133,6 +133,43 @@ Measured (`LookalikeIndex`, synthetic unit vectors in a temp database, class fil
 No IVF was needed. `storage_mgr` strips vectors from tracklets older than `embed_days` (30), so old sightings drop
 out of the index by themselves.
 
+## Imported results: the corridor and the field tests
+
+The page also lists the vehicles of videos processed elsewhere, so it holds every vehicle the project has analysed,
+not only those of this site's own cameras. `surveillance/passed_import.py` turns the laptop's result folders into rows
+of the same table; `tools/passed_import.py` runs it.
+
+| Source | One row per | Plate and confidence | Photo | Time, place |
+|---|---|---|---|---|
+| Corridor (`dataset11december/corridor/view` + `results/`) | vehicle per footbridge camera that saw it (5,291 rows for 2,809 vehicles) | OCR v4's most confident reading among the tracker ids joined into that sighting (`plates/plates.json`, `final`) | the corridor's own thumbnail (already on the server with the 3D data) and a picture of the plate | the shared clock (12:25:05 Dhaka + seconds); "Kuril / Shewra / Kurmitola footbridge" |
+| Field tests (`Dataset02/results/<run>`) | tracked vehicle whose plate the camera saw closely enough to try; tracks reading the same six digits in one video are one vehicle, unreadable tracks stay one row each | the same | the plate picture | the recording start from the file name (IMG_0210: its metadata) + frame / fps; the footbridges are not named in the results, so the place says which video (`--places` names them) |
+
+A corridor vehicle keeps its re-ID number at every footbridge (`vehicle_ref`, shown as **C-101**): its panel lists the
+other sightings, the time between them and a link into the 3D corridor. Imported rows have no camera here
+(`camera_id` NULL, `place` names where), carry `source`, `dataset` and a unique `import_key`, and are **not** under
+the retention below: they are a fixed research dataset whose plates already sit in the corridor data on the server.
+Remove them with `tools/passed_import.py clear`.
+
+```bash
+.venv/bin/python tools/passed_import.py build --dry-run    # what it finds: datasets, rows, plate pictures
+.venv/bin/python tools/passed_import.py build              # -> data/import/passed_bundle.json.gz (~23 MB)
+.venv/bin/python tools/passed_import.py load --dry-run     # what loading it into data/ would change
+.venv/bin/python tools/passed_import.py load               # into this laptop's dashboard
+```
+
+Loading is idempotent and per dataset: new rows are inserted, changed ones updated, rows the bundle no longer has
+deleted (one transaction), and the plate pictures written to `data/passed/import/`. The same bundle twice changes
+nothing. **To the website**, either:
+
+* sign in as an administrator, open **Passed vehicles → Import results**, choose the file, press **Check (dry run)**
+  and then **Import** (`POST /api/passed/import`, audited); or
+* copy the file to `<server data folder>/import/passed_bundle.json.gz` (`scp`, as in deploy/README.md); the server
+  loads it at its next start unless that exact file is already loaded, and the Import window offers to load it at once.
+
+The corridor rows' photos come from `<data>/corridor/view/thumbs/`, which `deploy/push_corridor.sh` or
+`tools/corridor_publish.py` already put there; without them the rows show no photo. Measured on the laptop: 12,060
+rows and 8,770 plate pictures (~28 MB) load in about 2 s.
+
 ## Retention
 
 These rows are records of drivers who broke no rule. They expire after **`PASSED_RETENTION_DAYS`** (environment
