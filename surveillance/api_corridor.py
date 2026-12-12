@@ -177,8 +177,14 @@ def corridor_charts(scene: dict, vehicles: list, stats: dict) -> dict:
         legs.append({**j, "travel_hist": _hist([x[0] for x in samples], 5, 120),
                      "kmh_hist": _hist([x[1] for x in samples], 5, 80)})
     out["legs"] = legs
-    all_kmh = [x[1] for j in legs for x in ((stats.get("journeys") or {}).get(f"{j['from']}->{j['to']}", {}).get("samples") or [])]
+    samples = [x for j in legs for x in ((stats.get("journeys") or {}).get(f"{j['from']}->{j['to']}", {}).get("samples") or [])]
+    all_kmh = [x[1] for x in samples]
     out["speed"] = {**_hist(all_kmh, 5, 80), "median": _median(all_kmh), "limit": 60, "n": len(all_kmh)}
+    by_cls = {}
+    for x in samples:
+        by_cls.setdefault(x[2] or "unknown", []).append(x[1])
+    out["speed_by_class"] = sorted(({"label": k, "kmh": _median(v), "n": len(v)} for k, v in by_cls.items() if len(v) >= 5),
+                                   key=lambda r: -r["kmh"])
     classes = Counter(v.get("cls") or "unknown" for v in vehicles).most_common()
     top, rest = classes[:7], classes[7:]
     out["classes"] = [{"label": k, "n": n} for k, n in top] + ([{"label": "Other", "n": sum(n for _, n in rest)}] if rest else [])

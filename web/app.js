@@ -570,17 +570,16 @@
   // and below it a blurred preview of the overview drawn from made-up numbers (web/preview.js), under a sign-in card.
   // The preview is inert (aria-hidden, no tab stops, no links) and nothing is requested for it.
   function pageDashboardVisitor(main) {
-    const blurred = (html) => `<div class="preview" aria-hidden="true" inert>${html}</div>`;
     main.innerHTML = `
       <div class="dash-top">
         <section class="landing" id="landing" aria-label="Cameras on the map"></section>
         <section class="dash-stats preview-zone preview-side" aria-label="Statistics (staff only)">
-          ${blurred(window.Preview ? window.Preview.stats() : "")}
+          <div class="preview hl-grid" id="pv-side" aria-hidden="true" inert></div>
           <div class="preview-badge">${ICON.lock}<span>Live numbers are for signed-in staff</span></div>
         </section>
       </div>
       <section class="preview-zone preview-main" aria-labelledby="cta-h">
-        ${blurred(window.Preview ? window.Preview.dashboard() : "")}
+        <div class="preview" id="pv-main" aria-hidden="true" inert></div>
         <div class="preview-cta card">
           <h1 id="cta-h">The control room</h1>
           <p>Traffic police and administrators see the cameras, the cases they find, number plates, evidence and the
@@ -589,6 +588,7 @@
           <p class="small muted">Sign-in is by invitation. A driver sees their own citations on the driver portal.</p>
         </div>
       </section>`;
+    if (window.Preview) window.Preview.render($("#pv-side"), $("#pv-main"));
     $("#cta-signin").onclick = () => AuthGate.require().catch(() => { /* cancelled */ });
     if (window.Landing) window.Landing.mount($("#landing"), { signedIn: false });
   }
@@ -674,44 +674,12 @@
           <span class="pill ${cls}">${esc(label)}</span></li>`).join("")}</ol>`;
   }
 
-  // ---- the numbers beside the map: the corridor (vehicles, journeys, plates) and the enforcement queue
-  const nf = (n) => (n === null || n === undefined ? "–" : Number(n).toLocaleString("en-GB"));
-  function stat(label, value, sub, href, id) {
-    const tag = href ? "a" : "div";
-    return `<${tag} class="stat"${href ? ` href="${href}"` : ""}><span class="stat-label">${label}</span>
-      <b class="stat-val"${id ? ` id="${id}"` : ""}>${value}</b>${sub ? `<span class="stat-sub">${sub}</span>` : ""}</${tag}>`;
-  }
-  function corridorTiles(c) {
-    if (!c || !c.available) return "";
-    const day = c.recorded && c.recorded.start ? new Date(c.recorded.start).toLocaleDateString("en-GB", { timeZone: "Asia/Dhaka", day: "numeric", month: "short", year: "numeric" }) : "";
-    const span = c.recorded && c.recorded.start ? `${c.recorded.start.slice(11, 16)}–${c.recorded.end.slice(11, 16)}` : "";
-    const legs = c.journeys.filter((j) => j.adjacent).slice(0, 2);
-    const three = c.seen_by[String(c.cameras.length)] || 0;
-    const top = Object.entries(c.classes || {}).filter(([k]) => k !== "?").sort((a, b) => b[1] - a[1]);
-    return `<div class="stat-group"><div class="stat-head"><h2>Corridor</h2><span class="muted small">${esc(c.cameras.map((x) => x.name).join(" → "))} · ${esc(day)}, ${esc(span)}</span></div>
-      <div class="stat-grid">
-        ${stat("Vehicles tracked", nf(c.vehicles), `${nf(c.sightings)} sightings at ${c.cameras.length} footbridges`, "#/passed")}
-        ${stat("Followed across cameras", nf(c.followed), `${nf(three)} at all ${c.cameras.length} · ${nf(c.links)} links`, "#/corridor?panel=journeys")}
-        ${legs.map((j) => stat(`${esc(j.from_name)} → ${esc(j.to_name)}`, `${Math.round(j.travel_s)}<small>s</small>`,
-            `median ${j.kmh.toFixed(1)} km/h · ${nf(j.vehicles)} vehicles`, "#/corridor?panel=journeys")).join("")}
-        ${stat("Plates read", nf(c.plates), `${c.vehicles ? Math.round((100 * c.plates) / c.vehicles) : 0}% of the vehicles`, "#/passed")}
-        ${top.length ? stat("Most seen", esc(top[0][0]), top.slice(0, 3).map(([k, n]) => `${esc(k)} ${nf(n)}`).join(" · "), "#/passed") : ""}
-      </div></div>`;
-  }
-
   async function pageDashboard(main) {
     if (!signedIn()) return pageDashboardVisitor(main);
-    const [cams, recent, today, week, all, disp, corridor] = await Promise.all([
-      api("/api/cameras"), api("/api/violations?limit=40"), api("/api/stats?days=1&basis=detected"),
-      api("/api/stats?days=7&basis=detected"), api("/api/stats?days=36500&include_rejected=true"),
-      api("/api/disputes?status=open&limit=1").catch(() => ({ open: 0 })), api("/api/corridor/summary").catch(() => null)]);
+    // the charts' numbers come in one staff-only answer (surveillance/api_dashboard.py)
+    const [cams, recent, dash] = await Promise.all([api("/api/cameras"), api("/api/violations?limit=40"),
+                                                     api("/api/dashboard").catch(() => null)]);
     const gpu = gpuMode();
-    const byStatus = Object.fromEntries(all.by_status.map((r) => [r.status, r.n]));
-    const reviewed = (byStatus.confirmed || 0) + (byStatus.rejected || 0);
-    const precision = reviewed ? Math.round((100 * (byStatus.confirmed || 0)) / reviewed) + "%" : "–";
-    const todayN = today.by_code.reduce((a, r) => a + r.n, 0);
-    const allBy = Object.fromEntries(all.by_code.map((r) => [r.code, r.n]));
-    const todayBy = Object.fromEntries(today.by_code.map((r) => [r.code, r.n]));
     const rules = Object.values(state.meta.rules).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
     const coverage = (code) => {
       const withZones = cams.filter((c) => c.zones_ready);
@@ -721,7 +689,6 @@
       const why = withZones[0].rules ? withZones[0].rules[code] : "";
       return { on: 0, text: "off: " + why };
     };
-    const plates = recent.items.filter((v) => v.plate_status === "read" || v.plate_status === "partial").length;
     let latest = recent.items[0] || null;
 
     // the camera shown in the left panel: the last one picked here, else the first
@@ -747,19 +714,7 @@
     main.innerHTML = `
       <div class="dash-top">
         <section class="landing" id="landing" aria-label="Cameras on the map"></section>
-        <section class="dash-stats" aria-label="Key numbers">
-          ${corridorTiles(corridor)}
-          <div class="stat-group"><div class="stat-head"><h2>Enforcement</h2><span class="muted small">cases from every camera and video</span></div>
-            <div class="stat-grid">
-              ${stat("Waiting for review", `<span id="k-pending">${nf(byStatus.pending || 0)}</span>`, "cases", "#/review")}
-              ${stat("Detected, last 24 h", `<span id="k-today2">${nf(todayN)}</span>`, "cases")}
-              ${stat("Confirmed by police", precision, `${nf(reviewed)} reviewed`, "#/stats")}
-              ${stat("Open disputes", nf(disp.open || 0), "", "#/disputes")}
-              ${gpu ? stat("Videos analysed", nf(cams.length), "on the GPU service", "#/cameras")
-                : stat("Cameras running", `<span id="k-running">0</span><small>/ ${cams.length}</small>`, "", "#/cameras")}
-              ${stat("Plates on cases", `${plates}<small>/ ${recent.items.length}</small>`, "read, latest cases")}
-            </div></div>
-        </section>
+        <section class="dash-stats hl-grid" id="headline" aria-label="Headline numbers"></section>
       </div>
       <div class="dash">
         <section class="place" aria-label="Selected camera">
@@ -789,41 +744,24 @@
           </div>
 
           <div class="pane" id="pane-overview" role="tabpanel" aria-labelledby="tab-overview">
-            <div class="sec-head"><h2>Traffic insights</h2></div>
             <div class="ins-grid">
-              <article class="ins-card">
-                <header class="ins-head"><span class="ins-title">${ICON.alert}Violations by hour</span><span class="spacer"></span>
-                  <a class="small" href="#/stats">Statistics</a></header>
-                <div class="ins-sub muted small">Last 24 hours, by hour of day</div>
-                <div class="ins-num"><div class="big"><b id="k-today">${todayN}</b><span>cases</span></div>
-                  <ul class="legend"><li class="lg-avg">7-day average</li><li class="lg-max">Busiest hour</li><li class="lg-min">Quietest hour</li></ul></div>
-                <div class="chart-box" id="ch-hour"></div>
-              </article>
-              <article class="ins-card">
+              <article class="ins-card" id="case-card">${caseCard(latest)}</article>
+              <article class="ins-card" id="trail-card">${trailCard(latest)}</article>
+            </div>
+            <div class="dash-charts" id="dash-charts">${dash ? "" : '<div class="card errors">The charts could not load. Reload the page in a minute.</div>'}</div>
+          </div>
+
+          <div class="pane" id="pane-live" role="tabpanel" aria-labelledby="tab-live" hidden>
+            ${gpu ? '<div id="gpu-root" class="gpu-root"></div>' : `<article class="ins-card speed-card">
                 <header class="ins-head"><span class="ins-title">${ICON.gauge}Road speed</span><span class="spacer"></span>
                   <span class="muted small" id="spd-cam"></span></header>
-                <div class="ins-sub muted small" id="spd-sub">Mean speed of the vehicles in view, while the camera runs</div>
+                <div class="ins-sub muted small" id="spd-sub">Mean speed of the vehicles in view of the camera chosen on the left, while it runs</div>
                 <div class="ins-num"><div class="big"><b id="spd-now">–</b><span>km/h</span></div>
                   <ul class="legend"><li class="lg-max">Fastest</li><li class="lg-min">Slowest</li></ul></div>
                 <div class="chart-box" id="ch-speed"></div>
                 <div class="spd-facts" id="spd-facts"></div>
               </article>
-              <article class="ins-card" id="case-card">${caseCard(latest)}</article>
-              <article class="ins-card" id="trail-card">${trailCard(latest)}</article>
-            </div>
-
-            <div class="sec-head"><h2>By rule</h2><span class="muted small">all time, and today</span></div>
-            <div class="vtypes" id="vtypes">${rules.map((r) => {
-              const cv = coverage(r.code);
-              return `<a class="vtype${cv.on ? "" : " off"}" href="#/review?code=${r.code}" data-vt="${r.code}" title="${esc(r.title)}: ${esc(cv.text)}">
-                <div class="vt-head">${vcode(r.code)}<span class="vt-name">${esc(VSHORT[r.code] || r.title)}</span></div>
-                <div class="vt-num"><b data-vt-all="${r.code}">${allBy[r.code] || 0}</b><span class="muted small"> total, <span data-vt-today="${r.code}">${todayBy[r.code] || 0}</span> today</span></div>
-                <div class="vt-cov small ${cv.on ? "muted" : "warn"}">${esc(cv.text)}</div></a>`;
-            }).join("")}</div>
-          </div>
-
-          <div class="pane" id="pane-live" role="tabpanel" aria-labelledby="tab-live" hidden>
-            ${gpu ? '<div id="gpu-root" class="gpu-root"></div>' : `<div class="cams" id="cams">${camTiles}</div>`}
+              <div class="cams" id="cams">${camTiles}</div>`}
           </div>
 
           <div class="pane" id="pane-alerts" role="tabpanel" aria-labelledby="tab-alerts" hidden>
@@ -847,7 +785,6 @@
       TABS.forEach(([t]) => { $("#pane-" + t).hidden = t !== k; });
       if (k === "alerts") { unseen = 0; $("#alert-new").textContent = ""; }
       history.replaceState(null, "", k === "overview" ? "#/" : "#/?tab=" + k);
-      if (k === "overview") drawHourChart();
     }
     $(".dash-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
     $(".dash-tabs").addEventListener("keydown", (e) => {
@@ -857,17 +794,22 @@
       if (j >= 0) { e.preventDefault(); showTab(keys[j], true); }
     });
 
-    // ---- violations by hour: the last 24 hours against the 7-day average for the same hour
-    const hourly = Array(24).fill(0), avg = Array(24).fill(0);
-    today.by_hour.forEach((r) => { if (r.hour != null) hourly[r.hour] = r.n; });
-    week.by_hour.forEach((r) => { if (r.hour != null) avg[r.hour] = r.n / 7; });
-    const hourLabels = hourly.map((_, h) => String(h).padStart(2, "0") + ":00");
-    function drawHourChart() {
-      if ($("#pane-overview").hidden) return;
-      window.Dash.lineChart($("#ch-hour"), { values: hourly, average: avg, labels: hourLabels, xTicks: [0, 4, 8, 12, 16, 20, 23],
-        label: "Violations by hour of day, last 24 hours",
-        describe: (i, v) => `${v} case${v === 1 ? "" : "s"}, 7-day average ${avg[i].toFixed(1)}` });
+    // ---- the charts (web/dashcharts.js). A rule's bar says whether the rule runs on any camera; new cases redraw
+    // them from a fresh answer, at most every few seconds.
+    // whether a rule runs says something only where this server analyses with zones (not for GPU-service videos)
+    const ruleNote = !gpu && cams.some((c) => c.zones_ready) ? (code) => { const cv = coverage(code); return { off: !cv.on, text: cv.text }; } : null;
+    function drawCharts(d) {
+      if (!d || !$("#headline")) return;
+      window.DashCharts.headline($("#headline"), d);
+      window.DashCharts.sections($("#dash-charts"), d, { ruleNote });
     }
+    drawCharts(dash);
+    let chartTimer = null;
+    const refreshCharts = () => {
+      clearTimeout(chartTimer);
+      chartTimer = setTimeout(() => api("/api/dashboard").then(drawCharts).catch(() => { /* keep the last picture */ }), 4000);
+    };
+    onLeave(() => { clearTimeout(chartTimer); window.Viz.hideTip(); });
 
     // ---- road speed of the selected camera, sampled while this page is open
     let samples = [];
@@ -984,8 +926,6 @@
       let lastKey = "";
       pollStatus((status) => {
         updateCamViews(cams, status);
-        const running = cams.filter((c) => isLive(status[c.id]));
-        $("#k-running").textContent = running.length;
         const st = status[sel];
         const key = st ? st.state : "idle";
         if ($("#place-state") && key !== lastKey) { lastKey = key; $("#place-state").innerHTML = statePill(st); }
@@ -1007,16 +947,7 @@
       latest = msg.violation;
       redrawCase();
       if (tab !== "alerts") { unseen += 1; $("#alert-new").textContent = unseen; }
-      const c = msg.violation.code;
-      ["#k-today", "#k-today2", "#k-pending"].forEach((k) => { const el = $(k); if (el) el.textContent = +el.textContent + 1; });
-      const h = +dhakaTime.format(new Date()).slice(0, 2);
-      hourly[h] += 1;
-      drawHourChart();
-      const a = $(`[data-vt-all="${c}"]`), t = $(`[data-vt-today="${c}"]`);
-      if (a) a.textContent = +a.textContent + 1;
-      if (t) t.textContent = +t.textContent + 1;
-      const card = $(`[data-vt="${c}"]`);
-      if (card) { card.classList.remove("pulse"); void card.offsetWidth; card.classList.add("pulse"); }
+      refreshCharts();
     });
   }
 
