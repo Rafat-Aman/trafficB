@@ -655,3 +655,7 @@ table.kv.invite-table td:nth-child(4) { white-space: nowrap; }
 /* Cameras page: the cross-camera linker below the list (it was the "Vehicle journeys" page) */
 #cam-linker:not(:empty) { margin-top: 22px; display: flex; flex-direction: column; gap: 12px; }
 .linker-head { flex-wrap: wrap; gap: 10px; }
+
+/* Leaflet stacks its own layers at 400 to 1000. Keep them inside the map's box, so the page's popups, the top bar and
+   the phone menu (50 to 70) stay above every map. */
+.leaflet-container { isolation: isolate; }
