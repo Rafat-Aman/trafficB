@@ -64,12 +64,15 @@ DHAKA = timezone(timedelta(hours=6))
 _TRACK = "t.camera_id=p.camera_id AND t.run_id=p.run_id AND t.track_id=p.track_id"
 BASE = ("SELECT p.*, COALESCE(c.name, p.place) AS camera_name, COALESCE(c.location, '') AS camera_location,"
         f" (SELECT t.global_id FROM tracklets t WHERE {_TRACK} ORDER BY t.id DESC LIMIT 1) AS global_id,"
-        f" (SELECT t.id FROM tracklets t WHERE {_TRACK} ORDER BY t.id DESC LIMIT 1) AS tracklet_id"
+        f" (SELECT t.id FROM tracklets t WHERE {_TRACK} ORDER BY t.id DESC LIMIT 1) AS tracklet_id,"
+        " (SELECT COUNT(*) FROM passed_vehicles s WHERE p.vehicle_ref != '' AND s.dataset=p.dataset"
+        " AND s.vehicle_ref=p.vehicle_ref) AS n_sightings"
         " FROM passed_vehicles p LEFT JOIN cameras c ON c.id=p.camera_id")
 FROM_WHERE = " FROM passed_vehicles p"
 
 _GID = re.compile(r"^g(?:id)?[:#]?(\d+)$", re.I)
 _TID = re.compile(r"^(?:#|id:|t:|track:)(\d+)$", re.I)
+_VREF = re.compile(r"^[cv]-(\d+)$", re.I)                 # an imported vehicle's id as the page shows it: C-101
 
 
 def to_epoch(value, name) -> Optional[float]:
@@ -175,6 +178,9 @@ def build_filter(store, *, camera_id=None, run_id=None, q=None, plate=None, cls=
             elif _TID.match(tok):
                 where.append("p.track_id=?")
                 args.append(int(_TID.match(tok).group(1)))
+            elif _VREF.match(tok):
+                where.append("p.vehicle_ref=?")
+                args.append(_VREF.match(tok).group(1))
             elif _GID.match(tok):
                 where.append("(p.camera_id, p.run_id, p.track_id) IN (SELECT t.camera_id, t.run_id, t.track_id"
                              " FROM tracklets t WHERE t.global_id=?)")
@@ -289,11 +295,13 @@ def make_router(store, current_user, require, controller: str = "controller", ad
         classes = store.q("SELECT cls, COUNT(*) AS n FROM passed_vehicles WHERE cls != '' GROUP BY cls ORDER BY n DESC")
         days = store.q("SELECT date(first_epoch + 21600, 'unixepoch') AS day, COUNT(*) AS n FROM passed_vehicles"
                        " WHERE first_epoch IS NOT NULL GROUP BY day ORDER BY day DESC")
-        total = store.q("SELECT COUNT(*) AS n, SUM(plate_status IN ('read', 'partial', 'conflict')) AS plates,"
-                        " COUNT(DISTINCT CASE WHEN vehicle_ref != '' THEN dataset || '|' || vehicle_ref END) AS linked"
+        total = store.q("SELECT COUNT(*) AS n, SUM(plate_status IN ('read', 'partial', 'conflict')) AS plates"
                         " FROM passed_vehicles")[0]
+        refs = store.q("SELECT COUNT(*) AS vehicles, SUM(n > 1) AS linked FROM (SELECT COUNT(*) AS n FROM passed_vehicles"
+                       " WHERE vehicle_ref != '' GROUP BY dataset, vehicle_ref)")[0]
         return {"places": places, "classes": classes, "days": days, "total": total["n"], "plates_read": total["plates"] or 0,
-                "linked_vehicles": total["linked"] or 0, "retention_days": pv.retention_days()}
+                "tracked_vehicles": refs["vehicles"] or 0, "linked_vehicles": refs["linked"] or 0,
+                "retention_days": pv.retention_days()}
 
     @router.get("/api/passed/import")
     def import_status(user=Depends(admin_only)):

@@ -5,36 +5,38 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Passed vehicles - Traffic Surveillance</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/app.css?v=20261211">
-  <link rel="stylesheet" href="/static/vehicles.css?v=20261211">
+  <link rel="stylesheet" href="/static/app.css?v=20261212">
+  <link rel="stylesheet" href="/static/vehicles.css?v=20261212">
 </head>
 <body class="vehicles-page">
   <header class="v-top">
     <a class="btn small ghost embed-hide" href="/">&larr; Back to dashboard</a>
     <h1>Passed vehicles</h1>
+    <span class="muted small v-summary" id="summary"></span>
     <span class="spacer"></span>
-    <a class="btn small ghost" href="/query">Ask the cameras</a>
-    <a class="btn small ghost" href="/storage">Storage</a>
+    <button class="btn small hidden" id="import-btn" type="button">Import results</button>
     <div data-session></div>
   </header>
   <main class="v-main">
-    <section class="card" aria-labelledby="find-h">
-      <h2 id="find-h" class="sr">Search</h2>
-      <div class="v-pickers">
-        <label>Camera <select id="camera"><option value="">All cameras</option></select></label>
-        <label>Analysis <select id="run" disabled><option value="">Latest</option></select></label>
-        <label>Plate status <select id="status"><option value="">Any</option></select></label>
-      </div>
-      <form id="search" class="v-search" autocomplete="off">
-        <input id="q" type="search" maxlength="120" placeholder="Plate, class or colour…" aria-label="Search passed vehicles" aria-describedby="q-tip"
-               autocomplete="off" spellcheck="false" enterkeyhint="search">
+    <section class="card v-filters" aria-labelledby="find-h">
+      <h2 id="find-h" class="sr">Search and filters</h2>
+      <form id="search" class="v-search" role="search" autocomplete="off">
+        <input id="q" type="search" maxlength="120" placeholder="Number plate, e.g. 12-3456 or 3456…" aria-label="Search by number plate"
+               aria-describedby="q-tip" autocomplete="off" spellcheck="false" enterkeyhint="search">
         <button class="btn primary" type="submit">Search</button>
-        <button class="btn" id="find" type="button" title="Search every camera and say where each vehicle was last seen">Find anywhere</button>
-        <a class="btn" id="csv" href="#" download>Download CSV</a>
+        <button class="btn ghost" id="reset" type="button">Clear filters</button>
       </form>
-      <p class="muted small" id="q-tip" style="margin:6px 0 0">Tip: <b>#12</b> finds vehicle 12 on the chosen camera; <b>g12</b> finds cross-camera ID 12.</p>
-      <p class="muted small" id="note" role="status">Loading&hellip;</p>
+      <div class="v-pickers">
+        <label>Place <select id="place"><option value="">All places</option></select></label>
+        <label>Class <select id="cls"><option value="">All classes</option></select></label>
+        <label>Date (Dhaka) <select id="day"><option value="">Any day</option></select></label>
+        <label class="hidden" id="run-wrap">Analysis <select id="run"><option value="">Latest analysis</option></select></label>
+      </div>
+      <p class="muted small v-tip" id="q-tip">Digits find a plate in either script (৩৪৫৬ = 3456). A word such as <b>bus</b> or <b>red</b>
+        narrows by class or colour; <b>C-101</b> finds corridor vehicle 101 at every footbridge.</p>
       <div class="v-chips" id="status-chips" role="group" aria-label="Filter by plate result"></div>
+      <div class="v-foot"><p class="muted small" id="note" role="status">Loading&hellip;</p>
+        <a class="btn small ghost" id="csv" href="#" download>Download CSV</a></div>
     </section>
 
     <section class="card hidden" id="found-card" aria-live="polite">
@@ -46,19 +48,38 @@
     <section class="v-cols">
       <div class="card flush v-list-card">
         <table class="list v-table" id="table" aria-label="Passed vehicles">
-          <thead><tr><th>Photo</th><th>Vehicle</th><th>Class</th><th>Colour</th><th>Plate</th><th>First seen</th><th>Last seen</th><th>Cross-camera ID</th></tr></thead>
+          <thead><tr><th>Photo</th><th>Number plate (OCR)</th><th>Vehicle</th><th>Seen (Dhaka time)</th><th>Place</th><th>Same vehicle</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="v-pager"><button class="btn small" id="prev" type="button">Previous</button>
           <span class="muted small" id="page-note"></span>
           <button class="btn small" id="next" type="button">Next</button></div>
       </div>
-      <aside class="card hidden" id="detail" aria-live="polite"></aside>
+      <aside class="card hidden v-detail" id="detail" aria-live="polite"></aside>
     </section>
   </main>
+
+  <div class="v-modal hidden" id="import-modal" role="dialog" aria-modal="true" aria-labelledby="import-h">
+    <div class="v-modal-box card">
+      <div class="card-head"><h2 id="import-h">Import processed results</h2><span class="spacer"></span>
+        <button class="btn small ghost" type="button" data-close>Close</button></div>
+      <p class="small secondary">Rows come from a bundle file made on the laptop with
+        <code>tools/passed_import.py build</code>: the corridor's vehicles and the field-test runs. Loading the same file
+        again changes nothing; a newer bundle replaces its datasets' rows.</p>
+      <div id="import-state" class="small"></div>
+      <label class="field">Bundle file (<span id="import-name">passed_bundle.json.gz</span>)
+        <input type="file" id="import-file" accept=".gz,.json,application/gzip,application/json"></label>
+      <div class="row">
+        <button class="btn" type="button" id="import-dry">Check (dry run)</button>
+        <button class="btn primary" type="button" id="import-go">Import</button>
+        <button class="btn hidden" type="button" id="import-pending">Load the file waiting on the server</button>
+      </div>
+      <div id="import-out" class="small" role="status"></div>
+    </div>
+  </div>
   <div id="toast" class="v-toast hidden" role="status"></div>
-  <script src="/static/authgate.js?v=20261211"></script>
-  <script src="/static/session.js?v=20261211"></script>
-  <script src="/static/vehicles.js?v=20261211b"></script>
+  <script src="/static/authgate.js?v=20261212"></script>
+  <script src="/static/session.js?v=20261212"></script>
+  <script src="/static/vehicles.js?v=20261212"></script>
 </body>
 </html>
