@@ -128,7 +128,10 @@ Results: see the end of this file (filled in after the full run).
 Views: **Overview** (orbit), **Follow** (behind a vehicle, with its planned path in blue), **Camera** (through one of
 the three phones, calibrated: compare with the real video). Panels: the vehicle card (speed, class, colour, plate,
 which cameras saw it, journey times, each camera's picture), **Videos** (the three real videos in step, the selected
-vehicle boxed; click a box to select), **Stats**, timeline with each camera's recording spans.
+vehicle boxed; click a box to select), **Journeys** (every vehicle seen by two or more cameras, newest first, with
+each leg's time and speed; find one by plate digits or its DV-number, keep one route or class, and click to ride with
+it), **Stats**, timeline with each camera's recording spans. `?vehicle=<id>` opens the page riding with that vehicle
+(the Passed vehicles page links there) and `?panel=journeys` opens the list.
 
 Honesty rules: solid = a camera saw it at that moment; see-through = estimated between two sightings of the same
 vehicle (a curve that meets both measured speeds and never drives backwards); an unmatched vehicle fades out where
@@ -137,6 +140,11 @@ its camera stopped seeing it. Lane paint near the cameras is the measured paint;
 Website: `GET /corridor` (opens signed out as an empty shell with the sign-in card; drivers go to the portal),
 `GET /api/corridor/<file>` (staff only; videos seekable), menu entry "Corridor 3D"
 (`surveillance/api_corridor.py`). The built `view/` folder is copied to `<data>/corridor/view/` on the server.
+The page itself is public, but everything it shows comes from `/api/corridor/*`, which needs a staff session: the
+vehicles, their plates and the Journeys panel's plate search included (`tests/test_dashboard.py` checks that a visitor
+gets 401 and no plate from every corridor route). The dashboard's corridor charts come from `GET /api/dashboard`
+(counts only). Each corridor vehicle at each footbridge is also a row of **Passed vehicles** once the results are
+imported (`tools/passed_import.py`, docs/VEHICLES.md).
 
 ### Google 3D
 

@@ -232,17 +232,6 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
 .tile.accent-warn { border-left: 3px solid var(--warning); }
 
 /* ---------- violation types strip */
-.vtypes { display: grid; grid-template-columns: repeat(auto-fit, minmax(126px, 1fr)); gap: 8px; margin-bottom: 18px; }
-.vtype { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: var(--radius); background: var(--surface-1);
-         border: 1px solid var(--border); color: var(--text-primary); }
-.vtype:hover { border-color: var(--border-strong); text-decoration: none; background: var(--surface-2); }
-.vtype.off { opacity: 0.62; }
-.vtype.pulse { animation: flash 2.5s; }
-.vt-head { display: flex; align-items: center; gap: 7px; }
-.vt-name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vt-num b { font-size: 22px; font-weight: 650; letter-spacing: -0.5px; }
-.vt-cov { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vt-cov.warn { color: var(--warning-ink); }
 
 /* ---------- dashboard */
 .dash { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 18px; align-items: start; }
@@ -643,3 +632,26 @@ html[lang="en"] .en-note { display: none; }
   .phone-session .avatar { display: none; }
   .nav-group { padding-top: 12px; }
 }
+
+/* ---------- Accounts: Google invitations (pageAdmin, People) */
+.invites .invite-form { display: grid; grid-template-columns: minmax(200px, 2fr) minmax(140px, 1fr) minmax(140px, 1fr) auto; gap: 10px;
+                        align-items: end; margin: 10px 0 14px; }
+.invites .invite-form input, .invites .invite-form select { width: 100%; }
+.role-chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-3); white-space: nowrap; }
+.role-chip.controller { background: var(--pill-good-bg); color: var(--pill-good); }
+.role-chip.admin { background: var(--pill-warn-bg); color: var(--pill-warn); }
+.invite-table svg { vertical-align: -2px; }
+table.kv.invite-table th, table.kv.people-table th { width: auto; padding-right: 12px; }
+table.kv.invite-table td, table.kv.people-table td { padding: 7px 12px 7px 0; vertical-align: middle; }
+table.kv.invite-table td:last-child, table.kv.people-table td:last-child { text-align: right; white-space: nowrap; padding-right: 0; }
+table.kv.invite-table td:nth-child(4) { white-space: nowrap; }
+.warn-text { color: var(--warning-ink); }
+.table-scroll { max-width: 100%; overflow-x: auto; }
+.other-signin summary { cursor: pointer; padding: 2px 0; }
+.other-signin[open] summary { margin-bottom: 12px; }
+.other-signin h3 { font-size: 14px; margin-bottom: 8px; }
+@media (max-width: 760px) { .invites .invite-form { grid-template-columns: 1fr 1fr; } .invites .invite-form .field:first-child { grid-column: 1 / -1; } }
+
+/* Cameras page: the cross-camera linker below the list (it was the "Vehicle journeys" page) */
+#cam-linker:not(:empty) { margin-top: 22px; display: flex; flex-direction: column; gap: 12px; }
+.linker-head { flex-wrap: wrap; gap: 10px; }

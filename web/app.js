@@ -64,11 +64,8 @@
     alert: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3.5L2.5 20h19z"/><path d="M12 10v4.5M12 17.2v.3"/></svg>',
     gauge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.5 17a8.5 8.5 0 1115 0"/><path d="M12 13l4-4"/></svg>',
     trail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 010 6H9a3 3 0 000 6h6.8"/></svg>',
-    plate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2.5" y="6.5" width="19" height="11" rx="2"/><path d="M6.5 12h3M12 12h5.5"/></svg>',
-    queue: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>',
-    scale: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M6 21h12M5 7h14M5 7l-3 6a3 3 0 006 0zM19 7l-3 6a3 3 0 006 0z"/></svg>',
-    shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>',
     chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>',
   };
   for (const k in ICON) ICON[k] = ICON[k].replace("<svg", '<svg aria-hidden="true" focusable="false"');
   // Short names for the violation types (the full titles come from the server).
@@ -368,7 +365,7 @@
     $(".content").classList.toggle("embed", EMBEDDED.has(name));
     document.body.dataset.page = name;
     $$("#nav a").forEach((a) => {
-      const on = a.dataset.route === (name === "camera" ? "cameras" : name);
+      const on = a.dataset.route === (name === "camera" || name === "map" ? "cameras" : name);   // the map opens from Cameras
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -383,7 +380,7 @@
       else if (name === "camera") await pageCamera(main, +parts[1]);
       else if (name === "review") await pageReview(main, parts[1] ? +parts[1] : null);
       else if (name === "disputes") await pageDisputes(main, parts[1] ? +parts[1] : null);
-      else if (name === "vehicles") await pageVehicles(main, parts[1] ? +parts[1] : null);
+      else if (name === "vehicles") { location.replace(parts[1] ? `#/cameras?journey=${+parts[1]}` : "#/cameras"); return; }
       else if (name === "admin") await pageAdmin(main);
       else if (name === "stats") await pageStats(main);
       else main.innerHTML = `<div class="empty">This page does not exist. <a href="#/">Go to the dashboard</a></div>`;
@@ -556,42 +553,44 @@
     const opts = location.hash.split("?")[1];
     const f = document.createElement("iframe");
     f.className = "embed-frame";
-    f.title = $(`#nav a[data-route="${name}"]`)?.textContent.trim() || name;
+    f.title = $(`#nav a[data-route="${name}"]`)?.textContent.trim() || { map: "Camera map" }[name] || name;
     f.src = "/" + name + (opts ? "?" + opts : "");
     main.append(f);
   }
 
   // Signed out, every page of the dashboard is its heading and a sign-in prompt: no request is made for its data.
   const PAGE_TITLE = { dashboard: "Control room", cameras: "Cameras", camera: "Camera", review: "Review", disputes: "Disputes",
-                       vehicles: "Vehicle journeys", admin: "Accounts", stats: "Statistics" };
+                       admin: "Accounts", stats: "Statistics" };
   function signedOutPage(main, name) {
     main.innerHTML = `<div class="page-head"><div><h1>${esc(PAGE_TITLE[name] || "Traffic Surveillance")}</h1></div></div><div id="locked"></div>`;
     AuthGate.prompt($("#locked"), "Sign in as traffic police or staff to see this page. Cases, number plates and evidence are shown only to signed-in staff.");
   }
 
-  // Signed out, the control room keeps its shape: the camera panel and the overview, each with a sign-in prompt in
-  // place of the data. Nothing is requested. "Add camera" opens the sign-in popup and then the camera form.
+  // Signed out, the control room shows its shape without its data: the public map (where the cameras are), and beside
+  // and below it a blurred preview of the overview drawn from made-up numbers (web/preview.js), under a sign-in card.
+  // The preview is inert (aria-hidden, no tab stops, no links) and nothing is requested for it.
   function pageDashboardVisitor(main) {
     main.innerHTML = `
-      <section class="landing" id="landing" aria-label="Cameras on the map"></section>
-      <div class="dash">
-        <section class="place place-locked" aria-label="Camera">
-          <div class="place-head"><div class="cam-pick static"><b>Dhaka cameras</b></div>
-            <div class="place-sub"><span class="pill idle">Signed out</span></div></div>
-          <div class="place-art" aria-hidden="true">${ICON.cam.replace("<svg", '<svg width="44" height="44"')}</div>
-          <p class="muted small place-note">The camera picker, live view and the map of camera positions open after signing in.</p>
+      <div class="dash-top">
+        <section class="landing" id="landing" aria-label="Cameras on the map"></section>
+        <section class="dash-stats preview-zone preview-side" aria-label="Statistics (staff only)">
+          <div class="preview hl-grid" id="pv-side" aria-hidden="true" inert></div>
+          <div class="preview-badge">${ICON.lock}<span>Live numbers are for signed-in staff</span></div>
         </section>
-        <div class="dash-main">
-          <div class="dash-bar"><h1 class="dash-h1">Control room</h1><span class="spacer"></span>
-            <a class="btn" href="#/review">${ICON.check}Review queue</a>${gpuMode() ? "" : `<button class="btn primary" type="button" id="v-add">${ICON.plus}Add camera</button>`}</div>
-          ${gpuMode() ? '<div id="gpu-root" class="gpu-root"></div>' : ""}
-          <div id="dash-locked"></div>
+      </div>
+      <section class="preview-zone preview-main" aria-labelledby="cta-h">
+        <div class="preview" id="pv-main" aria-hidden="true" inert></div>
+        <div class="preview-cta card">
+          <h1 id="cta-h">The control room</h1>
+          <p>Traffic police and administrators see the cameras, the cases they find, number plates, evidence and the
+            statistics here. Behind this card is a blurred sample made of invented data.</p>
+          <button class="btn primary" type="button" id="cta-signin">Sign in</button>
+          <p class="small muted">Sign-in is by invitation. A driver sees their own citations on the driver portal.</p>
         </div>
-      </div>`;
-    AuthGate.prompt($("#dash-locked"), "Sign in to see the cameras, the cases they found, and the statistics.");
+      </section>`;
+    if (window.Preview) window.Preview.render($("#pv-side"), $("#pv-main"));
+    $("#cta-signin").onclick = () => AuthGate.require().catch(() => { /* cancelled */ });
     if (window.Landing) window.Landing.mount($("#landing"), { signedIn: false });
-    if (gpuMode()) return window.Gpu.render($("#gpu-root"), App);
-    $("#v-add").onclick = () => AuthGate.require({ resuming: true }).then(() => go("#/cameras?add=1")).catch(() => { /* cancelled */ });
   }
 
   // ---- pieces of the overview
@@ -674,25 +673,13 @@
         <li class="${cls}"><span class="trail-name">${esc(name)}${note ? `<small title="${esc(note)}">${esc(note)}</small>` : ""}</span>
           <span class="pill ${cls}">${esc(label)}</span></li>`).join("")}</ol>`;
   }
-  function metric(icon, tone, label, valueHtml, sub, href) {
-    const tag = href ? "a" : "div";
-    return `<${tag} class="metric"${href ? ` href="${href}"` : ""}><span class="metric-ic ${tone}">${icon}</span>
-      <span class="metric-txt"><span class="metric-label">${label}</span><span class="metric-val">${valueHtml}${sub ? `<small>${sub}</small>` : ""}</span></span></${tag}>`;
-  }
 
   async function pageDashboard(main) {
     if (!signedIn()) return pageDashboardVisitor(main);
-    const [cams, recent, today, week, all, disp] = await Promise.all([
-      api("/api/cameras"), api("/api/violations?limit=40"), api("/api/stats?days=1&basis=detected"),
-      api("/api/stats?days=7&basis=detected"), api("/api/stats?days=36500&include_rejected=true"),
-      api("/api/disputes?status=open&limit=1").catch(() => ({ open: 0 }))]);
+    // the charts' numbers come in one staff-only answer (surveillance/api_dashboard.py)
+    const [cams, recent, dash] = await Promise.all([api("/api/cameras"), api("/api/violations?limit=40"),
+                                                     api("/api/dashboard").catch(() => null)]);
     const gpu = gpuMode();
-    const byStatus = Object.fromEntries(all.by_status.map((r) => [r.status, r.n]));
-    const reviewed = (byStatus.confirmed || 0) + (byStatus.rejected || 0);
-    const precision = reviewed ? Math.round((100 * (byStatus.confirmed || 0)) / reviewed) + "%" : "–";
-    const todayN = today.by_code.reduce((a, r) => a + r.n, 0);
-    const allBy = Object.fromEntries(all.by_code.map((r) => [r.code, r.n]));
-    const todayBy = Object.fromEntries(today.by_code.map((r) => [r.code, r.n]));
     const rules = Object.values(state.meta.rules).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
     const coverage = (code) => {
       const withZones = cams.filter((c) => c.zones_ready);
@@ -702,7 +689,6 @@
       const why = withZones[0].rules ? withZones[0].rules[code] : "";
       return { on: 0, text: "off: " + why };
     };
-    const plates = recent.items.filter((v) => v.plate_status === "read" || v.plate_status === "partial").length;
     let latest = recent.items[0] || null;
 
     // the camera shown in the left panel: the last one picked here, else the first
@@ -726,7 +712,10 @@
       : `<div class="card empty">${ICON.cam}<br>No cameras yet.${isAdmin() ? `<br><br><a class="btn primary" href="#/cameras?add=1">${ICON.plus}Add a camera or video</a>` : "<br>An administrator adds them."}</div>`;
 
     main.innerHTML = `
-      <section class="landing" id="landing" aria-label="Cameras on the map"></section>
+      <div class="dash-top">
+        <section class="landing" id="landing" aria-label="Cameras on the map"></section>
+        <section class="dash-stats hl-grid" id="headline" aria-label="Headline numbers"></section>
+      </div>
       <div class="dash">
         <section class="place" aria-label="Selected camera">
           ${cams.length ? `
@@ -743,10 +732,6 @@
           <div class="place-view" id="place-view"></div>`
           : `<div class="place-head"><div class="cam-pick static"><b>No cameras yet</b></div></div>
              <p class="muted small place-note">${isAdmin() ? `Add a recorded video or a live camera to start. <a href="#/cameras?add=1">Add camera</a>` : "An administrator adds the cameras."}</p>`}
-          <div class="place-map">
-            <div id="dash-map" class="dash-map" role="region" aria-label="Map of camera positions in Dhaka"></div>
-            <div class="map-note" id="map-note" hidden></div>
-          </div>
         </section>
 
         <div class="dash-main">
@@ -759,52 +744,24 @@
           </div>
 
           <div class="pane" id="pane-overview" role="tabpanel" aria-labelledby="tab-overview">
-            <div class="sec-head"><h2>Traffic insights</h2></div>
             <div class="ins-grid">
-              <article class="ins-card">
-                <header class="ins-head"><span class="ins-title">${ICON.alert}Violations by hour</span><span class="spacer"></span>
-                  <a class="small" href="#/stats">Statistics</a></header>
-                <div class="ins-sub muted small">Last 24 hours, by hour of day</div>
-                <div class="ins-num"><div class="big"><b id="k-today">${todayN}</b><span>cases</span></div>
-                  <ul class="legend"><li class="lg-avg">7-day average</li><li class="lg-max">Busiest hour</li><li class="lg-min">Quietest hour</li></ul></div>
-                <div class="chart-box" id="ch-hour"></div>
-              </article>
-              <article class="ins-card">
+              <article class="ins-card" id="case-card">${caseCard(latest)}</article>
+              <article class="ins-card" id="trail-card">${trailCard(latest)}</article>
+            </div>
+            <div class="dash-charts" id="dash-charts">${dash ? "" : '<div class="card errors">The charts could not load. Reload the page in a minute.</div>'}</div>
+          </div>
+
+          <div class="pane" id="pane-live" role="tabpanel" aria-labelledby="tab-live" hidden>
+            ${gpu ? '<div id="gpu-root" class="gpu-root"></div>' : `<article class="ins-card speed-card">
                 <header class="ins-head"><span class="ins-title">${ICON.gauge}Road speed</span><span class="spacer"></span>
                   <span class="muted small" id="spd-cam"></span></header>
-                <div class="ins-sub muted small" id="spd-sub">Mean speed of the vehicles in view, while the camera runs</div>
+                <div class="ins-sub muted small" id="spd-sub">Mean speed of the vehicles in view of the camera chosen on the left, while it runs</div>
                 <div class="ins-num"><div class="big"><b id="spd-now">–</b><span>km/h</span></div>
                   <ul class="legend"><li class="lg-max">Fastest</li><li class="lg-min">Slowest</li></ul></div>
                 <div class="chart-box" id="ch-speed"></div>
                 <div class="spd-facts" id="spd-facts"></div>
               </article>
-              <article class="ins-card" id="case-card">${caseCard(latest)}</article>
-              <article class="ins-card" id="trail-card">${trailCard(latest)}</article>
-            </div>
-
-            <div class="sec-head"><h2>Key metrics</h2></div>
-            <div class="metrics">
-              ${gpu ? metric(ICON.cam, "blue", "Videos analysed", `${cams.length}`, "", "#/cameras")
-                : metric(ICON.cam, "blue", "Cameras running", `<span id="k-running">0</span>`, `/ ${cams.length}`, "#/cameras")}
-              ${metric(ICON.alert, "red", "Detected, last 24 h", `<span id="k-today2">${todayN}</span>`, "cases")}
-              ${metric(ICON.queue, "amber", "Waiting for review", `<span id="k-pending">${byStatus.pending || 0}</span>`, "cases", "#/review")}
-              ${metric(ICON.plate, "green", "Plates read", `${plates}`, `/ ${recent.items.length} latest`)}
-              ${metric(ICON.shield, "green", "Confirmed by police", `${precision}`, `${reviewed} reviewed`)}
-              ${metric(ICON.scale, "violet", "Open disputes", `${disp.open || 0}`, "", "#/disputes")}
-            </div>
-
-            <div class="sec-head"><h2>By rule</h2><span class="muted small">all time, and today</span></div>
-            <div class="vtypes" id="vtypes">${rules.map((r) => {
-              const cv = coverage(r.code);
-              return `<a class="vtype${cv.on ? "" : " off"}" href="#/review?code=${r.code}" data-vt="${r.code}" title="${esc(r.title)}: ${esc(cv.text)}">
-                <div class="vt-head">${vcode(r.code)}<span class="vt-name">${esc(VSHORT[r.code] || r.title)}</span></div>
-                <div class="vt-num"><b data-vt-all="${r.code}">${allBy[r.code] || 0}</b><span class="muted small"> total, <span data-vt-today="${r.code}">${todayBy[r.code] || 0}</span> today</span></div>
-                <div class="vt-cov small ${cv.on ? "muted" : "warn"}">${esc(cv.text)}</div></a>`;
-            }).join("")}</div>
-          </div>
-
-          <div class="pane" id="pane-live" role="tabpanel" aria-labelledby="tab-live" hidden>
-            ${gpu ? '<div id="gpu-root" class="gpu-root"></div>' : `<div class="cams" id="cams">${camTiles}</div>`}
+              <div class="cams" id="cams">${camTiles}</div>`}
           </div>
 
           <div class="pane" id="pane-alerts" role="tabpanel" aria-labelledby="tab-alerts" hidden>
@@ -828,7 +785,6 @@
       TABS.forEach(([t]) => { $("#pane-" + t).hidden = t !== k; });
       if (k === "alerts") { unseen = 0; $("#alert-new").textContent = ""; }
       history.replaceState(null, "", k === "overview" ? "#/" : "#/?tab=" + k);
-      if (k === "overview") drawHourChart();
     }
     $(".dash-tabs").addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) showTab(b.dataset.tab); });
     $(".dash-tabs").addEventListener("keydown", (e) => {
@@ -838,17 +794,22 @@
       if (j >= 0) { e.preventDefault(); showTab(keys[j], true); }
     });
 
-    // ---- violations by hour: the last 24 hours against the 7-day average for the same hour
-    const hourly = Array(24).fill(0), avg = Array(24).fill(0);
-    today.by_hour.forEach((r) => { if (r.hour != null) hourly[r.hour] = r.n; });
-    week.by_hour.forEach((r) => { if (r.hour != null) avg[r.hour] = r.n / 7; });
-    const hourLabels = hourly.map((_, h) => String(h).padStart(2, "0") + ":00");
-    function drawHourChart() {
-      if ($("#pane-overview").hidden) return;
-      window.Dash.lineChart($("#ch-hour"), { values: hourly, average: avg, labels: hourLabels, xTicks: [0, 4, 8, 12, 16, 20, 23],
-        label: "Violations by hour of day, last 24 hours",
-        describe: (i, v) => `${v} case${v === 1 ? "" : "s"}, 7-day average ${avg[i].toFixed(1)}` });
+    // ---- the charts (web/dashcharts.js). A rule's bar says whether the rule runs on any camera; new cases redraw
+    // them from a fresh answer, at most every few seconds.
+    // whether a rule runs says something only where this server analyses with zones (not for GPU-service videos)
+    const ruleNote = !gpu && cams.some((c) => c.zones_ready) ? (code) => { const cv = coverage(code); return { off: !cv.on, text: cv.text }; } : null;
+    function drawCharts(d) {
+      if (!d || !$("#headline")) return;
+      window.DashCharts.headline($("#headline"), d);
+      window.DashCharts.sections($("#dash-charts"), d, { ruleNote });
     }
+    drawCharts(dash);
+    let chartTimer = null;
+    const refreshCharts = () => {
+      clearTimeout(chartTimer);
+      chartTimer = setTimeout(() => api("/api/dashboard").then(drawCharts).catch(() => { /* keep the last picture */ }), 4000);
+    };
+    onLeave(() => { clearTimeout(chartTimer); window.Viz.hideTip(); });
 
     // ---- road speed of the selected camera, sampled while this page is open
     let samples = [];
@@ -872,7 +833,7 @@
         $("#spd-now").textContent = "–";
         $("#spd-facts").innerHTML = "";
         if (!samples.length) {
-          box.innerHTML = `<div class="ins-empty">${esc(gpu ? "Speeds from GPU runs are on the camera map and the Statistics page."
+          box.innerHTML = `<div class="ins-empty">${esc(gpu ? "Speeds measured in the corridor's videos are in the 3D corridor (Stats); a GPU run's own speeds are in its report."
             : (t && t.message) || "The camera is not running.")} ${gpu ? "" : "Start it from the camera panel to see the speed here."}</div>`;
         }
         return;
@@ -890,8 +851,7 @@
         label: "Mean road speed over the last minutes", describe: (i, v) => (v === null ? "no vehicle measured" : `${v} km/h`) });
     }
 
-    // ---- left panel: the selected camera, its live view and the map
-    let mapApi = null;
+    // ---- left panel: the selected camera and its live view (where it stands is on the map above)
     function drawPlace() {
       const cam = camOf(sel);
       if (!cam) return;
@@ -904,12 +864,6 @@
         <div class="place-act"><span class="row" data-cam-btns="${cam.id}" data-state="">${camButtons(cam, st)}</span>
           <span class="spacer"></span><a class="small" href="#/camera/${cam.id}">Camera page</a></div>
         <div class="small muted place-stats" data-cam-stats="${cam.id}">${esc(camStatsText(cam, st))}</div>`;
-      if (mapApi) {
-        mapApi.select(cam.id);
-        const note = $("#map-note");
-        note.hidden = mapApi.isPlaced(cam.id);
-        note.innerHTML = `${esc(cam.name)} is not on the map yet. ${isAdmin() ? '<a href="#/map">Place it on the camera map</a>' : "An administrator can place it on the camera map."}`;
-      }
     }
     if (cams.length) {
       drawPlace();
@@ -923,19 +877,13 @@
       };
     }
     drawSpeed(null);
-    if (window.Landing) window.Landing.mount($("#landing"), { signedIn: true });
-    window.Dash.miniMap($("#dash-map"), api, { selected: sel, onSelect: (id) => {
+    // the map: the corridor's cameras, and this site's cameras where an administrator placed them; tapping one of
+    // those shows it in the panel on the left
+    if (window.Landing) window.Landing.mount($("#landing"), { signedIn: true, onCamera: (id) => {
       if (!camOf(id)) return;
       $("#cam-pick").value = id; $("#cam-pick").dispatchEvent(new Event("change"));
-    } }).then((m) => {
-      if (!$("#dash-map")) { m.destroy(); return; }        // left the page while the map loaded
-      mapApi = m;
-      onLeave(() => m.destroy());
-      if (cams.length) drawPlace();
-    }).catch((e) => {
-      const box = $("#dash-map");
-      if (box) box.innerHTML = `<div class="ins-empty">The map could not load: ${esc(e.message)}. <a href="#/map">Open the camera map</a></div>`;
-    });
+      $(".place").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } }).then((m) => { if ($("#landing")) onLeave(() => m.destroy()); else m.destroy(); });
 
     showTab(tab);
 
@@ -978,8 +926,6 @@
       let lastKey = "";
       pollStatus((status) => {
         updateCamViews(cams, status);
-        const running = cams.filter((c) => isLive(status[c.id]));
-        $("#k-running").textContent = running.length;
         const st = status[sel];
         const key = st ? st.state : "idle";
         if ($("#place-state") && key !== lastKey) { lastKey = key; $("#place-state").innerHTML = statePill(st); }
@@ -1001,16 +947,7 @@
       latest = msg.violation;
       redrawCase();
       if (tab !== "alerts") { unseen += 1; $("#alert-new").textContent = unseen; }
-      const c = msg.violation.code;
-      ["#k-today", "#k-today2", "#k-pending"].forEach((k) => { const el = $(k); if (el) el.textContent = +el.textContent + 1; });
-      const h = +dhakaTime.format(new Date()).slice(0, 2);
-      hourly[h] += 1;
-      drawHourChart();
-      const a = $(`[data-vt-all="${c}"]`), t = $(`[data-vt-today="${c}"]`);
-      if (a) a.textContent = +a.textContent + 1;
-      if (t) t.textContent = +t.textContent + 1;
-      const card = $(`[data-vt="${c}"]`);
-      if (card) { card.classList.remove("pulse"); void card.offsetWidth; card.classList.add("pulse"); }
+      refreshCharts();
     });
   }
 
@@ -1019,7 +956,8 @@
     const cams = await api("/api/cameras");
     main.innerHTML = `
       <div class="page-head"><div><h1>Cameras</h1><p>${gpuMode() ? "Every video sent to the GPU service is a camera position of its own. Send a new video from the Dashboard." : "Each camera position has its own road zones. Recorded videos are analysed completely; live cameras in real time."}</p></div>
-        <span class="spacer"></span>${gpuMode() ? `<a class="btn primary" href="#/">${ICON.plus}Analyse a video (GPU)</a>` : isAdmin() ? `<button class="btn primary" id="add">${ICON.plus}Add camera</button>` : ""}</div>
+        <span class="spacer"></span><a class="btn" href="#/map" title="Where each camera stands, which way it looks, the links between cameras and the map settings">${ICON.pin}Map, placement &amp; links</a>
+        ${gpuMode() ? `<a class="btn primary" href="#/">${ICON.plus}Analyse a video (GPU)</a>` : isAdmin() ? `<button class="btn primary" id="add">${ICON.plus}Add camera</button>` : ""}</div>
       <div class="card flush">${cams.length ? `<table class="list"><tr><th>Camera</th><th>Source</th><th>Zones</th><th>Status</th><th>Violations</th><th></th></tr>
         ${cams.map((c) => `<tr>
           <td><a href="#/camera/${c.id}"><b>${esc(c.name)}</b></a><div class="small muted">${esc(c.location || "No location set")}</div></td>
@@ -1030,8 +968,13 @@
           <td><div class="row" style="justify-content:flex-end"><span class="row" data-cam-btns="${c.id}">${camButtons(c, c.status)}</span>
             ${isAdmin() ? `<button class="btn small ghost" data-edit="${c.id}" title="Rename / edit camera position">${ICON.edit}Edit</button>
             <button class="btn small ghost danger" data-del="${c.id}" title="Delete camera" aria-label="Delete camera ${esc(c.name)}">${ICON.trash}</button>` : ""}</div></td></tr>`).join("")}</table>`
-        : `<div class="empty">${ICON.cam}<br>No cameras yet. Add a recorded video or a live phone camera to begin.</div>`}</div>`;
+        : `<div class="empty">${ICON.cam}<br>No cameras yet. Add a recorded video or a live phone camera to begin.</div>`}</div>
+      <section id="cam-linker" aria-label="Vehicles across these cameras"></section>`;
     if ($("#add")) $("#add").onclick = () => addCameraModal();
+    // the same vehicle on several of this server's cameras (analysed here, not on the GPU service: its runs leave no
+    // tracklets). The corridor's own journeys are in the 3D corridor's Journeys panel.
+    const journey = (location.hash.split("?")[1] || "").match(/(?:^|&)journey=(\d+)/);
+    if (!gpuMode() || journey) await linkerSection($("#cam-linker"), journey ? +journey[1] : null);
     bindCamButtons(main);
     main.addEventListener("click", async (e) => {
       const ed = e.target.closest("[data-edit]");
@@ -2159,12 +2102,12 @@
     await load();
   }
 
-  async function pageVehicles(root, selected) {
+  async function linkerSection(root, selected) {
     const fmtTime = (t) => t ? new Date(t * 1000).toLocaleString() : "-";
-    root.innerHTML = `<div class="row page-head"><h1>Vehicles across cameras</h1><span class="spacer"></span>
+    root.innerHTML = `<div class="row sec-head linker-head"><h2>Vehicles across these cameras</h2><span class="spacer"></span>
         <span class="small muted" id="v-routes"></span>
-        ${isAdmin() ? `<button class="btn" id="v-add">${ICON.plus}Add camera views</button>` : ""}
-        <button class="btn primary" id="v-link">${ICON.auto}Match vehicles across cameras</button></div>
+        ${isAdmin() && !gpuMode() ? `<button class="btn" id="v-add">${ICON.plus}Add camera views</button>` : ""}
+        ${gpuMode() ? "" : `<button class="btn primary" id="v-link">${ICON.auto}Match vehicles across cameras</button>`}</div>
       <div class="card" id="v-upload" hidden>
         <div class="card-head"><h2>Several views of one place</h2><span class="spacer"></span>
           <button class="btn small" id="v-cancel">${ICON.cross}Close</button></div>
@@ -2212,7 +2155,8 @@
       if (!r.items.length) {
         body.innerHTML = `<div class="card empty">No vehicle has been matched across cameras yet.<br>
           <span class="small muted">${r.tracklets} vehicle pass(es) recorded. Analyse at least two cameras,
-          then press <b>Match vehicles across cameras</b>.</span></div>`;
+          then press <b>Match vehicles across cameras</b>.</span></div><div id="v-journey"></div>`;
+        if (selected) showJourney(selected);
         return;
       }
       body.innerHTML = `<div class="card"><table class="kv wide"><tr><th>Vehicle</th><th>Class</th>
@@ -2221,7 +2165,7 @@
           <td>${esc((v.classes || "").split(",")[0])}</td><td>${v.cameras}</td><td>${v.passes}</td>
           <td class="small">${esc(fmtTime(v.first_seen))}</td><td class="small">${esc(fmtTime(v.last_seen))}</td></tr>`).join("")}
         </table></div><div id="v-journey"></div>`;
-      $$(".vrow").forEach((el) => el.onclick = () => go(`#/vehicles/${el.dataset.gid}`));
+      $$(".vrow").forEach((el) => el.onclick = () => showJourney(+el.dataset.gid));
       if (selected) showJourney(selected);
     }
 
@@ -2239,6 +2183,7 @@
     }
 
     if ($("#v-add")) $("#v-add").onclick = () => { $("#v-upload").hidden = !$("#v-upload").hidden; };
+    if (!$("#v-link")) { await load(); return; }                    // GPU service: only the journey asked for
     $("#v-cancel").onclick = () => { $("#v-upload").hidden = true; };
     $("#v-files").onchange = () => {
       const f = [...($("#v-files").files || [])];
@@ -2314,38 +2259,79 @@
     async function render() {
       const body = $("#a-body");
       if (tab === "people") {
-        const r = await api("/api/users");
-        body.innerHTML = `<div class="card">
-          <div class="card-head"><h2>People</h2></div>
-          <table class="kv wide"><tr><th>Name</th><th>Role</th><th>Signs in with</th><th>Last seen</th><th></th></tr>
+        const [r, inv] = await Promise.all([api("/api/users"), api("/api/invites")]);
+        const ROLE_NAME = { admin: "Administrator", controller: "Traffic police", driver: "Driver" };
+        const pwd = inv.methods.includes("password"), otp = inv.methods.includes("otp");
+        const listed = new Set(inv.items.map((i) => i.email));
+        const acctState = (a) => !a ? '<span class="muted">no account</span>'
+          : !a.active ? '<span class="chip">Disabled</span>'
+          : a.google_linked ? `Signed in${a.last_login ? ` <span class="muted">· last ${esc(fmt(a.last_login))}</span>` : ""}` : '<span class="muted">Not signed in yet</span>';
+        const lockIc = '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
+        const invRows = inv.items.map((i) => `<tr><td><b>${esc(i.email)}</b>${i.name ? `<div class="small muted">${esc(i.name)}</div>` : ""}</td>
+            <td><span class="role-chip ${esc(i.role)}">${esc(ROLE_NAME[i.role] || i.role)}</span></td>
+            <td class="small">${i.source === "server" ? `<span class="muted" title="SITE_ADMIN_EMAILS / SITE_POLICE_EMAILS / SITE_DRIVER_EMAILS in the server's settings file">${lockIc} Server settings</span>`
+              : `${esc(i.added_by_name || "")}<div class="muted">${esc(fmt(i.added_at))}</div>`}</td>
+            <td class="small">${acctState(i.account)}</td>
+            <td>${i.source === "site" ? `<button class="btn small danger" type="button" data-uninvite="${esc(i.email)}">Remove</button>`
+              : '<span class="small muted">Change it on the server</span>'}</td></tr>`).join("")
+          || '<tr><td colspan="5" class="muted small">Nobody yet.</td></tr>';
+        body.innerHTML = `<div class="card invites">
+          <div class="card-head"><h2>Who can sign in with Google</h2><span class="spacer"></span>
+            <span class="small muted">${inv.invite_only ? (inv.drivers_open ? "Staff by invitation; any Google account may sign in as a driver" : "Invitation only") : "Open: any Google account signs in as a driver"}</span></div>
+          <p class="small secondary">Add a person's Google address and choose their role. They sign in with <b>Sign in with Google</b> on any page:
+            no username, no password. Removing someone signs them out at once. Addresses set in the server's settings file show a lock and are changed there.</p>
+          ${inv.google ? "" : '<p class="small warn-text">Google sign-in is not set up on this server (GOOGLE_CLIENT_ID), so an invitation cannot be used yet.</p>'}
+          <form class="invite-form" id="inv-form" novalidate>
+            <label class="field">Google address<input id="inv-email" type="email" required placeholder="name@gmail.com…" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+            <label class="field">Role<select id="inv-role"><option value="controller">Traffic police</option><option value="driver">Driver</option></select></label>
+            <label class="field">Name<input id="inv-name" placeholder="optional" autocomplete="off"></label>
+            <button class="btn primary" type="submit" id="inv-add">Add</button>
+          </form>
+          <div class="table-scroll"><table class="kv wide invite-table"><tr><th>Google address</th><th>Role</th><th>Added by</th><th>Account</th><th></th></tr>${invRows}</table></div></div>
+          <div class="card">
+          <div class="card-head"><h2>People</h2><span class="spacer"></span><span class="small muted">${r.items.length} account${r.items.length === 1 ? "" : "s"}</span></div>
+          <div class="table-scroll"><table class="kv wide people-table"><tr><th>Name</th><th>Role</th><th>Signs in with</th><th>Last seen</th><th></th></tr>
           ${r.items.map((u) => {
             const ways = [u.username, u.licence_no, u.phone].filter(Boolean).map(esc);
             if (u.email) ways.push(`Google ${esc(u.email)}${u.google_linked ? "" : " <span class=\"muted\">(not used yet)</span>"}`);
-            return `<tr><td>${esc(u.name || "-")}</td><td>${esc({ admin: "Administrator", controller: "Traffic police", driver: "Driver" }[u.role] || u.role)}</td>
+            const fixed = u.email && listed.has(u.email);
+            return `<tr><td>${esc(u.name || "-")}</td><td>${esc(ROLE_NAME[u.role] || u.role)}</td>
             <td class="small">${ways.join(" · ") || "-"}</td>
             <td class="small muted">${esc(fmt(u.last_login))}</td>
-            <td class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn small" data-email="${u.id}">Google email</button>
+            <td class="row" style="gap:6px;flex-wrap:nowrap">${fixed ? "" : `<button class="btn small" data-email="${u.id}">Google email</button>`}
               <button class="btn small${u.active ? " danger" : ""}" data-toggle="${u.id}" data-active="${u.active}">${
-              u.active ? "Disable" : "Enable"}</button></td></tr>`; }).join("")}</table></div>
+              u.active ? "Disable" : "Enable"}</button></td></tr>`; }).join("")}</table></div></div>
+          ${otp || pwd ? `<details class="card other-signin"><summary><b>Other ways to sign in</b> <span class="small muted">(${[otp && "licence + SMS code for drivers", pwd && "username + password for staff"].filter(Boolean).join(", ")} - on in this server's LOGIN_METHODS)</span></summary>
           <div class="grid2">
-            <div class="card"><div class="card-head"><h2>Add a driver</h2></div>
-              <div class="small secondary">Drivers can also create their own account with "Continue with Google"
-                on the sign-in page. Add one here only to give them licence + SMS-code sign-in.</div>
+            ${otp ? `<div><h3>Add a driver with a licence</h3>
               <label class="field">Name<input id="d-name" autocomplete="off"></label>
               <label class="field">Driving licence number<input id="d-lic" placeholder="DK-1234567…" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
               <label class="field">Mobile (receives the sign-in code)<input id="d-phone" type="tel" inputmode="tel" placeholder="+8801…" autocomplete="off"></label>
-              <label class="field">Google email (optional)<input id="d-email" type="email" placeholder="name@gmail.com…" autocomplete="off" spellcheck="false"></label>
-              <button class="btn primary" id="d-add">Add driver</button></div>
-            <div class="card"><div class="card-head"><h2>Add staff</h2></div>
-              <div class="small secondary">Give a username and password, a Google email, or both. With a Google email
-                they can use "Continue with Google" and land in this role.</div>
+              <button class="btn primary" id="d-add">Add driver</button></div>` : ""}
+            ${pwd ? `<div><h3>Add staff with a password</h3>
               <label class="field">Name<input id="s-name" autocomplete="off"></label>
               <label class="field">Username<input id="s-user" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
               <label class="field">Password<input id="s-pass" type="password" autocomplete="new-password"></label>
-              <label class="field">Google email<input id="s-email" type="email" placeholder="name@gmail.com…" autocomplete="off" spellcheck="false"></label>
               <label class="field">Role<select id="s-role"><option value="controller">Traffic police (controller)</option>
                 <option value="admin">Administrator</option></select></label>
-              <button class="btn primary" id="s-add">Add staff</button></div></div>`;
+              <button class="btn primary" id="s-add">Add staff</button></div>` : ""}
+          </div></details>` : ""}`;
+        $("#inv-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const email = $("#inv-email").value.trim();
+          if (!email) { $("#inv-email").focus(); return; }
+          $("#inv-add").disabled = true;
+          try {
+            const out = await api("/api/invites", { method: "POST", body: { email, role: $("#inv-role").value, name: $("#inv-name").value } });
+            toast(`${esc(out.email)} can now sign in with Google as ${esc(ROLE_NAME[out.role] || out.role)}`, "ok", null, 4000);
+            render();
+          } catch (err) { fail(err); $("#inv-add").disabled = false; }
+        };
+        $$("[data-uninvite]").forEach((b) => b.onclick = async () => {
+          const email = b.dataset.uninvite;
+          if (!(await confirmBox(`Remove <b>${esc(email)}</b>? Their account is disabled and they are signed out at once.`, "Remove"))) return;
+          try { await api(`/api/invites/${encodeURIComponent(email)}`, { method: "DELETE" }); toast("Removed", "ok", null, 2500); render(); } catch (err) { fail(err); }
+        });
         $$("[data-toggle]").forEach((b) => b.onclick = async () => {
           const on = b.dataset.active !== "1", u = r.items.find((x) => String(x.id) === b.dataset.toggle) || {};
           if (!on && !(await confirmBox(`Disable <b>${esc(u.name || u.username || "this account")}</b>? They are signed out and cannot sign in until you enable the account again.`, "Disable"))) return;
@@ -2365,17 +2351,16 @@
                   m.close(); render(); } catch (e) { fail(e); }
           };
         });
-        $("#d-add").onclick = async () => {
+        if ($("#d-add")) $("#d-add").onclick = async () => {
           $("#d-add").disabled = true;
           try { await api("/api/users", { method: "POST", body: { role: "driver", name: $("#d-name").value,
-                  licence_no: $("#d-lic").value, phone: $("#d-phone").value, email: $("#d-email").value } });
+                  licence_no: $("#d-lic").value, phone: $("#d-phone").value } });
                 toast("Driver added", "ok", null, 2500); render(); } catch (e) { fail(e); $("#d-add").disabled = false; }
         };
-        $("#s-add").onclick = async () => {
+        if ($("#s-add")) $("#s-add").onclick = async () => {
           $("#s-add").disabled = true;
           try { await api("/api/users", { method: "POST", body: { role: $("#s-role").value,
-                  name: $("#s-name").value, username: $("#s-user").value, password: $("#s-pass").value,
-                  email: $("#s-email").value } });
+                  name: $("#s-name").value, username: $("#s-user").value, password: $("#s-pass").value } });
                 toast("Staff account added", "ok", null, 2500); render(); } catch (e) { fail(e); $("#s-add").disabled = false; }
         };
       } else if (tab === "vehicles") {

@@ -229,6 +229,25 @@ class Website(unittest.TestCase):
         self.assertAlmostEqual(lat, 23.818 + 100 / 111195.0, places=5)              # 100 m north of the origin
         self.assertNotIn("vehicles", out)
 
+    def test_the_corridor_in_numbers_holds_no_plate(self):
+        import json as J
+        from surveillance.api_corridor import corridor_summary
+        rec = lambda stem, t0, t1: {"stem": stem, "t0": t0, "t1": t1, "footprint": []}
+        scene = {"origin": {"lat": 23.818, "lon": 90.4135}, "corridor": {"line": [[0.0, 0.0], [0.0, 1000.0]]},
+                 "timeline_start": "2026-12-11T12:25:05+06:00", "site": "x", "title": "Test road",
+                 "cameras": [{"id": "a", "name": "A", "s": 100.0, "recordings": [rec("a1", 0, 300)]},
+                             {"id": "b", "name": "B", "s": 400.0, "recordings": [rec("b1", 50, 650)]}]}
+        vehicles = [{"id": 1, "cls": "Car", "plate": "DHAKA METRO-GA 12-3456", "seen": ["a", "b"]},
+                    {"id": 2, "cls": "Bus", "plate": None, "seen": ["b"]}]
+        stats = {"journeys": {"a->b": {"n": 1, "travel_s": {"median": 30.0}, "kmh": {"median": 36.0, "p15": 30, "p85": 40}}},
+                 "matching": {"links": 1}}
+        out = corridor_summary(scene, vehicles, stats)
+        self.assertEqual((out["vehicles"], out["sightings"], out["followed"], out["plates"], out["links"]), (2, 3, 1, 1, 1))
+        self.assertEqual(out["journeys"][0], {"from": "a", "to": "b", "from_name": "A", "to_name": "B", "vehicles": 1,
+                                              "travel_s": 30.0, "kmh": 36.0, "kmh_p15": 30, "kmh_p85": 40, "adjacent": True})
+        self.assertEqual([c["vehicles"] for c in out["cameras"]], [1, 2])
+        self.assertNotIn("DHAKA", J.dumps(out))                           # numbers only: no plate leaves this way
+
     def test_file_route_only_serves_known_files_under_the_view_folder(self):
         import tempfile
         from pathlib import Path as P

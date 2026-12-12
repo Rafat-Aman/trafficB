@@ -78,6 +78,20 @@ After changing code on the laptop:
 It copies the changed files, installs any new Python packages and restarts the dashboard (about a minute until it
 answers again). Uploaded videos and cases stay.
 
+### Passed vehicles from the processed videos
+
+The Passed vehicles page lists the corridor's and the field tests' vehicles from one file the laptop makes
+(`tools/passed_import.py build`, docs/VEHICLES.md). `push.sh` never copies it (it leaves `data/` alone). Either
+import it from the page (**Passed vehicles → Import results**, administrators), or copy it and restart:
+
+```bash
+ssh azureuser@trafficbd.me 'mkdir -p dhaka-traffic-data/import'
+scp data/import/passed_bundle.json.gz azureuser@trafficbd.me:dhaka-traffic-data/import/
+ssh azureuser@trafficbd.me 'sudo systemctl restart dhaka-traffic'     # loaded at start unless already loaded
+```
+
+The vehicle photos of the corridor rows come with the 3D data (`deploy/push_corridor.sh`).
+
 ## 5. Running it
 
 On the VM (`ssh azureuser@<public-ip>`):

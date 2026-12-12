@@ -36,6 +36,7 @@ from violations.zones import (AREA_TYPES, DEFAULT_SPEED_LIMITS, DIRECTIONS, ROAD
 from . import access_policy
 from . import api_map
 from . import api_corridor
+from . import api_dashboard
 from . import api_optimize
 from . import api_payments
 from . import api_query
@@ -153,6 +154,8 @@ dispute_checker = disputes_mod.Checker(lambda: cascade, vlm_settings,
 
 sessions = webauth.Sessions(store)
 current_user, require = webauth.make_dependencies(sessions)
+# The administrator's Google invitations count as part of the access list (read from whichever store is current).
+access_policy.use_invites(lambda: store)
 CONTROLLER, ADMIN, DRIVER = auth_mod.CONTROLLER, auth_mod.ADMIN, auth_mod.DRIVER
 
 _media_key = {}
@@ -178,6 +181,8 @@ async def lifespan(_app):
     storage.queue.start()           # ingest queue: runs uploaded videos max_parallel at a time
     pay.mailer.start()              # sends (or files in the outbox) notices and receipts, retrying failures
     vehicles.purge.start()          # daily: passed-vehicle records older than PASSED_RETENTION_DAYS go
+    # a passed-vehicle bundle left in <data>/import/ (tools/passed_import.py), unless that file is already loaded
+    loop_ref["passed_import"] = asyncio.get_running_loop().run_in_executor(None, vehicles.load_pending)
     if gpu_jobs.configured():
         gpu.start()                 # polls Runpod every 15 s, imports results, removes expired uploads
     yield
@@ -1679,6 +1684,106 @@ def update_user(uid: int, body: UserPatch, user=Depends(require(ADMIN))):
     return store.user(uid)
 
 
+# ---------------------------------------------------------------- Google invitations (admin)
+
+class InviteIn(BaseModel):
+    email: str
+    role: str
+    name: str = ""
+
+
+def _invite_view(email, role, source, account, extra=None):
+    out = {"email": email, "role": role, "source": source, "name": "", "added_by_name": "", "added_at": None,
+           "account": None}
+    out.update(extra or {})
+    if account:
+        out["account"] = {k: account.get(k) for k in ("id", "name", "role", "active", "last_login", "google_linked")}
+    return out
+
+
+@app.get("/api/invites")
+def list_invites(user=Depends(require(ADMIN))):
+    """Who may sign in with Google: the server's own lists (read-only here) and the administrator's invitations."""
+    accounts = {u["email"]: u for u in store.users() if u.get("email")}
+    items = []
+    for role, emails in ((ADMIN, access_policy.admin_emails()), (CONTROLLER, access_policy.police_emails()),
+                         (DRIVER, access_policy.driver_emails())):
+        for e in sorted(emails):
+            if access_policy.env_role(e) == role:              # an address on two lists shows once, as the stronger
+                items.append(_invite_view(e, role, "server", accounts.get(e)))
+    for r in store.invites():
+        if access_policy.env_role(r["email"]):                 # the server's list decides it; the invitation waits
+            continue
+        items.append(_invite_view(r["email"], r["role"], "site", accounts.get(r["email"]),
+                                  {k: r[k] for k in ("name", "added_by_name", "added_at")}))
+    return {"items": items, "invite_only": not access_policy.is_open(), "drivers_open": access_policy.drivers_open(),
+            "methods": sorted(access_policy.login_methods()), "google": bool(google_signin.client_id()),
+            "roles": list(access_policy.INVITE_ROLES)}
+
+
+@app.post("/api/invites")
+def add_invite(body: InviteIn, user=Depends(require(ADMIN))):
+    """Let a Google account in as traffic police or a driver: no username, no password. The account is made (or set
+    to this role and enabled) at once; the person's first Google sign-in links it."""
+    email = (body.email or "").strip().lower()
+    if not email or len(email) > 120 or not registry_mod.EMAIL_RE.match(email):
+        raise HTTPException(400, "That does not look like an email address")
+    if body.role not in access_policy.INVITE_ROLES:
+        raise HTTPException(400, "Invite traffic police or drivers. Administrators are set in the server's settings.")
+    pinned = access_policy.env_role(email)
+    if pinned:
+        raise HTTPException(409, f"This address is set in the server's settings (as {pinned}); it cannot be changed here")
+    account = store.user_by_email(email)
+    if account and account["role"] == ADMIN:
+        raise HTTPException(409, "That address belongs to an administrator account")
+    name = (body.name or "").strip()[:80]
+    old = store.invite(email)
+    store.put_invite(email, body.role, name, user["user_id"], user.get("name") or user.get("username") or "")
+    address = user.get("address", "")
+    if account is None:
+        uid = store.add_user(body.role, name or access_policy._name_from(email), email=email)
+        store.audit(user, "user.create", "user", uid, f"{body.role}, invited by Google address", address)
+    else:
+        uid, fields = account["id"], {}
+        if account["role"] != body.role:
+            fields["role"] = body.role
+        if not account["active"]:
+            fields["active"] = 1
+        if name and not account["name"]:
+            fields["name"] = name
+        if fields:
+            store.update_user(uid, **fields)
+            if "role" in fields:
+                store.drop_sessions_of(uid)            # a session keeps its role: the new one starts at next sign-in
+            store.audit(user, "user.update", "user", uid, ",".join(fields) + " (invitation)", address)
+    store.audit(user, "invite.change" if old else "invite.add", "invite", email,
+                f"{old['role']} -> {body.role}" if old else body.role, address)
+    acct = store.user(uid)
+    acct = {**acct, "google_linked": bool(acct.get("google_sub"))}
+    return _invite_view(email, body.role, "site", acct, {k: v for k, v in store.invite(email).items()
+                                                        if k in ("name", "added_by_name", "added_at")})
+
+
+@app.delete("/api/invites/{email}")
+def remove_invite(email: str, user=Depends(require(ADMIN))):
+    """Withdraw an invitation: the account is disabled and signed out (enable it again from People if needed)."""
+    email = (email or "").strip().lower()
+    if access_policy.env_role(email):
+        raise HTTPException(409, "This address is set in the server's settings; it cannot be removed here")
+    inv = store.invite(email)
+    if not inv:
+        raise HTTPException(404, "No invitation for that address")
+    store.drop_invite(email)
+    address = user.get("address", "")
+    account = store.user_by_email(email)
+    if account:
+        store.update_user(account["id"], active=0)
+        store.drop_sessions_of(account["id"])
+        store.audit(user, "user.update", "user", account["id"], "active (invitation withdrawn)", address)
+    store.audit(user, "invite.remove", "invite", email, inv["role"], address)
+    return {"ok": True}
+
+
 class PasswordChange(BaseModel):
     current: str
     new: str
@@ -1973,7 +2078,8 @@ def portal_page(request: Request):
     return FileResponse(WEB / "portal.html", headers={"Cache-Control": "no-store"})
 
 
-# Camera map: placement + heading, section speeds, Google keys (feature module; owns its own tables and /map page)
+# Camera map: placement + heading, section speeds, Google keys (feature module; owns its own tables and /map page,
+# which opens from the Cameras page)
 app.include_router(api_map.make_router(store, current_user, require, CONTROLLER, ADMIN, status_fn=manager.status))
 # 3D city + optimiser: network editor, live camera-measured state, signal recommendation, simulation, routing.
 # Google travel times only on request from the Google-provider map, never on the MapLibre view (Google terms).
@@ -1983,7 +2089,9 @@ app.include_router(api_optimize.make_router(
     status_fn=manager.status))
 # Corridor 3D: three footbridge cameras rebuilt as one road with every vehicle re-identified across them (built on the
 # team laptop by tools/corridor.py, copied to <data>/corridor/view/; staff-only data, docs/CORRIDOR.md)
-app.include_router(api_corridor.make_router(current_user, require, CONTROLLER, ADMIN, data_dir=DATA))
+app.include_router(api_corridor.make_router(current_user, require, CONTROLLER, ADMIN, data_dir=lambda: DATA))
+# the control room's charts: counts only, staff only (surveillance/api_dashboard.py)
+app.include_router(api_dashboard.make_router(lambda: store, lambda: DATA, require, CONTROLLER))
 # Query panel: persistent segment index (built from stored analytics, never re-detects), Stage A grounding,
 # Stage B descriptive answers from the index or VLM reasoning over a few retrieved segments' frames.
 app.include_router(api_query.make_router(store, current_user, require, CONTROLLER, ADMIN, data_dir=DATA,

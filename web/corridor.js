@@ -549,6 +549,7 @@ function select(v, follow = false) {
   selected = v;
   if (v) { scene.add(ring); if (follow) setMode("follow"); } else scene.remove(ring);
   updateHud(T, true); drawBoxesAll();
+  if (!$("#journeys").classList.contains("hidden")) markJourney();
 }
 let mode = "overview", camPick = "kuril";
 function setMode(m) {
@@ -712,7 +713,7 @@ function setupVideos() {
     vids[cam] = { el, video: $("video", el), canvas: $("canvas", el), rec: null, boxes: null };
     vids[cam].canvas.addEventListener("click", (e) => pickInVideo(cam, e));
   }
-  $("#btn-videos").addEventListener("click", () => { $("#videos").classList.toggle("hidden"); $("#stats").classList.add("hidden"); syncVideos(true); });
+  $("#btn-videos").addEventListener("click", () => { togglePanel("videos"); syncVideos(true); });
 }
 function recAt(cam, t) { const c = sceneData.cameras.find((x) => x.id === cam); return c && c.recordings.find((r) => r.video && t >= r.t0 && t <= r.t1); }
 function videoTime(rec, t) {
@@ -936,7 +937,9 @@ async function main() {
   camera.position.copy(line.world(mid.s - 110, -18, 42)); controls.target.copy(c0); controls.update();
   $$(".modes button").forEach((b) => b.addEventListener("click", () => { if (b.dataset.mode === "follow" && !selected) { nextMatched(); return; } setMode(b.dataset.mode); }));
   $("#camera-pick").addEventListener("change", (e) => { camPick = e.target.value; cameraView(); });
-  $("#btn-stats").addEventListener("click", () => { $("#stats").classList.toggle("hidden"); $("#videos").classList.add("hidden"); syncVideos(); });
+  $("#btn-stats").addEventListener("click", () => { togglePanel("stats"); syncVideos(); });
+  $("#btn-journeys").addEventListener("click", () => { togglePanel("journeys"); syncVideos(); });
+  setupJourneys();
   $("#btn-theme").addEventListener("click", () => setTheme(!document.body.classList.contains("day")));
   // colour on: each vehicle in the colour its cameras measured; off: one grey for all, lamps still lit (as Tesla shows traffic)
   const setColour = (on, keep = true) => {
@@ -961,6 +964,12 @@ async function main() {
   });
   window.addEventListener("resize", () => { renderer.setSize(window.innerWidth, window.innerHeight); camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); if (mode === "camera") cameraView(); });
   if (PARAMS.get("select")) { const v = vehicles.find((x) => String(x.id) === PARAMS.get("select")); if (v) select(v); }
+  // ?vehicle=<id>: ride with that vehicle (Passed vehicles links here); ?panel=journeys opens the list
+  if (PARAMS.get("vehicle")) {
+    const v = vehicles.find((x) => String(x.id) === PARAMS.get("vehicle"));
+    if (v) ride(v, false); else toast(`No vehicle DV-${String(PARAMS.get("vehicle")).padStart(6, "0")} in this corridor.`);
+  }
+  if (PARAMS.get("panel") === "journeys") togglePanel("journeys", true);
   if (PARAMS.get("mode")) { camPick = PARAMS.get("cam") || camPick; $("#camera-pick").value = camPick; setMode(PARAMS.get("mode")); }
   if (PARAMS.has("videos")) $("#videos").classList.remove("hidden");
   if (PARAMS.has("clean")) document.body.classList.add("clean");      // no panels: for comparing with the real video
@@ -1289,6 +1298,59 @@ function drawCard(g, W, H) {
   g.font = font(11, 500); g.fillStyle = "rgba(232,237,243,0.9)";
   g.fillText("Solid: seen by a footbridge camera · see-through: estimated between cameras", 16 * k, H - 30 * k);
   g.fillText(GOOGLE.on ? $("#gattrib-text").textContent : "Map data © OpenStreetMap contributors · vehicles from three footbridge videos", 16 * k, H - 14 * k);
+}
+
+/* ------------------------------------------------------------------ Journeys: every vehicle seen by two or more cameras.
+   Find one by plate digits or number (C-101), keep one route or class, and ride with it. Text goes in by textContent. */
+const PANELS = ["videos", "stats", "journeys"];
+function togglePanel(id, open) {
+  const show = open === undefined ? $("#" + id).classList.contains("hidden") : open;
+  for (const p of PANELS) $("#" + p).classList.toggle("hidden", !(p === id && show));
+  if (id === "journeys" && show) renderJourneys();
+}
+const J = { shown: 120, q: "", route: "", cls: "" };
+function journeyList() {
+  const digits = J.q.replace(/\D/g, ""), num = J.q.trim().replace(/^(dv|c)-?0*/i, "");
+  let list = vehicles.filter((v) => v.seen.length > 1);
+  if (J.route) { const want = J.route.split(","); list = list.filter((v) => v.seen.length === want.length && want.every((c, i) => v.seen[i] === c)); }
+  if (J.cls) list = list.filter((v) => v.cls === J.cls);
+  if (J.q) list = list.filter((v) => String(v.id) === num || (digits.length >= 2 && (v.plate || "").replace(/\D/g, "").includes(digits)));
+  return list;
+}
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+function renderJourneys() {
+  const list = journeyList();
+  $("#j-count").textContent = `${list.length.toLocaleString("en-GB")} vehicle${list.length === 1 ? "" : "s"}`;
+  const ol = $("#j-list"); ol.replaceChildren();
+  for (const v of list.slice(0, J.shown)) {
+    const b = el("button", selected === v ? "on" : ""); b.type = "button"; b.dataset.id = v.id;
+    const top = el("div", "j-top");
+    top.append(el("b", "", `DV-${String(v.id).padStart(6, "0")}`), el("span", "", [v.colour, v.cls].filter(Boolean).join(" ")),
+               el("span", "dim j-time", fmtClock(v.t0)));
+    if (v.plate) b.append(top, el("div", "j-plate", v.plate)); else b.append(top);
+    const legs = el("div", "j-legs");
+    for (const [k, j] of Object.entries(v.journey || {})) {
+      const [a, c] = k.split("->");
+      legs.append(el("span", "", `${CAM_NAME[a]} → ${CAM_NAME[c]} ${Math.round(j.travel_s)} s${j.kmh ? ` · ${Math.round(j.kmh)} km/h` : ""}`));
+    }
+    b.append(legs);
+    b.addEventListener("click", () => ride(v));
+    const li = el("li"); li.append(b); ol.append(li);
+  }
+  if (!list.length) ol.append(el("li", "dim", J.q ? "No vehicle matches. Plates are read for about half the vehicles; try its number (DV-…)." : "No vehicle here."));
+  $("#j-more").classList.toggle("hidden", list.length <= J.shown);
+}
+function markJourney() { document.querySelectorAll("#j-list button").forEach((b) => b.classList.toggle("on", !!selected && b.dataset.id === String(selected.id))); }
+function ride(v, play = true) { seek(v.t0 - 1.5); select(v, true); if (play) setPlaying(true); }
+function setupJourneys() {
+  const counts = {};
+  vehicles.filter((v) => v.seen.length > 1).forEach((v) => { counts[v.cls] = (counts[v.cls] || 0) + 1; });
+  Object.entries(counts).sort((a, b) => b[1] - a[1]).forEach(([c, n]) => { const o = el("option", "", `${c} (${n})`); o.value = c; $("#j-cls").append(o); });
+  let deb = null;
+  $("#j-q").addEventListener("input", (e) => { clearTimeout(deb); deb = setTimeout(() => { J.q = e.target.value; J.shown = 120; renderJourneys(); }, 150); });
+  $("#j-route").addEventListener("change", (e) => { J.route = e.target.value; J.shown = 120; renderJourneys(); });
+  $("#j-cls").addEventListener("change", (e) => { J.cls = e.target.value; J.shown = 120; renderJourneys(); });
+  $("#j-more").addEventListener("click", () => { J.shown += 240; renderJourneys(); });
 }
 
 function nextMatched() {

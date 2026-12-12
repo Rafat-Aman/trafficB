@@ -102,7 +102,7 @@
   function links(row) {
     const out = [];
     if (row.violation_id) out.push(`<a href="/#/review/${row.violation_id}">open in review</a>`);
-    if (row.global_id) out.push(`<a href="/#/vehicles/${row.global_id}">vehicle #${row.global_id} journey</a>`);
+    if (row.global_id) out.push(`<a href="/#/cameras?journey=${row.global_id}">vehicle #${row.global_id} journey</a>`);
     return out.join(" · ");
   }
   function renderAnswer(r) {

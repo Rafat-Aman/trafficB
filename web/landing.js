@@ -165,11 +165,15 @@
       if (rec && rec.footprint && rec.footprint.length > 2) map.area(rec.footprint, colour(c.id));
       marks[c.id] = map.marker([c.lat, c.lon], colour(c.id), `${c.name} camera`, true, () => select(c.id));
     }
-    // staff also see the other cameras placed on the camera map, greyed out (positions are not public)
+    // staff also see this site's own cameras where an administrator placed them (Cameras page), in grey: positions
+    // are not public. Tapping one hands it to the page (the dashboard shows it in its camera panel).
     if (opts.signedIn) {
       try {
         const placed = await window.AuthGate.fetch("/api/map/cameras").then((r) => (r.ok ? r.json() : { cameras: [] }));
-        for (const p of placed.cameras || []) if (p.geo && p.geo.lat != null) map.marker([p.geo.lat, p.geo.lon], "#9aa1a9", `${p.name} (not part of the demo)`, false, null);
+        for (const p of placed.cameras || []) {
+          if (p.geo && p.geo.lat != null) map.marker([p.geo.lat, p.geo.lon], "#9aa1a9", `${p.name} (this site's camera)`, false,
+                                                     opts.onCamera ? () => opts.onCamera(p.id) : null);
+        }
       } catch (e) { /* the demo cameras are enough */ }
     }
     if (cams.length) map.fit(cams.map((c) => [c.lat, c.lon]).concat(sites.corridor || []));

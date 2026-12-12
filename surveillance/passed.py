@@ -19,6 +19,11 @@ Three costs, three rules
 
 Privacy: these are records of people who broke no rule. They expire after PASSED_RETENTION_DAYS (default 30),
 see `purge` and `PurgeLoop`; storage_mgr lists the same expiry in its dry-run plan.
+
+Imported rows: results processed elsewhere (the corridor build, the field-test runs) are loaded into the same table by
+surveillance/passed_import.py. They have no camera row here (camera_id NULL, `place` names where), carry the import
+they came from (`source`, `dataset`, `import_key`), and are not under the retention above: they are a fixed research
+dataset whose plates already sit in the corridor data, removed with `tools/passed_import.py clear`.
 """
 
 from __future__ import annotations
@@ -51,10 +56,30 @@ SKIP_BUSY = "skipped: busy"        # the reader's queue was full: the vehicle wa
 SKIP_SMALL = "skipped: small"      # the vehicle's best view is narrower than MIN_VEHICLE_PX
 SKIP_PEDAL = "skipped: pedal"      # bicycles, rickshaws, vans, wheelbarrows carry no plate
 NOT_READ = "not read"              # anpr_all is off for this camera, or the plate models are not installed
-PLATE_STATUSES = (READ, PARTIAL, UNREADABLE, NO_PLATE, PENDING, SKIP_BUSY, SKIP_SMALL, SKIP_PEDAL, NOT_READ)
+CONFLICT = "conflict"              # imported: the plate's pictures gave different numbers, the likelier one is shown
+PLATE_STATUSES = (READ, PARTIAL, UNREADABLE, NO_PLATE, PENDING, SKIP_BUSY, SKIP_SMALL, SKIP_PEDAL, NOT_READ, CONFLICT)
+CAMERA = "camera"                  # source of a row the recorder below made (the others come from passed_import)
 
 MIN_VEHICLE_PX = 100               # theirs: a vehicle narrower than this has no readable plate
 READ_CROPS, GIVE_UP_AFTER = 10, 8  # theirs: the 10 largest views; stop at 8 when none of them shows a plate
+
+
+# Imported demo rows (corridor, field tests) are kept whole for the demo and all expire together on one date:
+# 60 days after 2026-12-12, i.e. 2027-02-10 00:00 Dhaka time (UTC+6). PASSED_IMPORT_EXPIRES (YYYY-MM-DD, Dhaka)
+# moves it; an empty or bad value keeps the default.
+DEFAULT_IMPORT_EXPIRES = "2027-02-10"
+
+
+def import_expires_at() -> float:
+    """Unix time at which imported rows expire (midnight Dhaka time of PASSED_IMPORT_EXPIRES)."""
+    import datetime as _dt
+    raw = (os.environ.get("PASSED_IMPORT_EXPIRES") or "").strip() or DEFAULT_IMPORT_EXPIRES
+    try:
+        d = _dt.date.fromisoformat(raw)
+    except ValueError:
+        d = _dt.date.fromisoformat(DEFAULT_IMPORT_EXPIRES)
+    tz = _dt.timezone(_dt.timedelta(hours=6))
+    return _dt.datetime(d.year, d.month, d.day, tzinfo=tz).timestamp()
 
 
 def retention_days() -> float:
@@ -136,10 +161,10 @@ def normalise_plate(text) -> str:
 
 # ---------------------------------------------------------------- the table
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS passed_vehicles (
+TABLE = """
+CREATE TABLE IF NOT EXISTS {name} (
     id INTEGER PRIMARY KEY,
-    camera_id INTEGER NOT NULL REFERENCES cameras(id) ON DELETE CASCADE,
+    camera_id INTEGER REFERENCES cameras(id) ON DELETE CASCADE,   -- NULL only on an imported row
     run_id INTEGER,                 -- no foreign key: a deleted run must not silently delete these
     track_id INTEGER NOT NULL,      -- the tracker's own id, unique only within one run of one camera
     cls TEXT DEFAULT '',
@@ -155,18 +180,58 @@ CREATE TABLE IF NOT EXISTS passed_vehicles (
     plate_norm TEXT DEFAULT '',     -- normalise_plate of both scripts, for substring search
     plate_conf REAL, plate_px INTEGER,
     look_vlm TEXT DEFAULT '',       -- optional "grey SUV" from a VLM, filled later by set_vlm_look
-    created_at REAL NOT NULL        -- when the record was made: retention counts from here
+    created_at REAL NOT NULL,       -- when the record was made: retention counts from here
+    -- the rest is for rows imported from results made elsewhere (passed_import.py); defaults on the recorder's rows
+    source TEXT DEFAULT 'camera',   -- camera (recorded here) / corridor / fieldtest
+    dataset TEXT DEFAULT '',        -- the import it belongs to, e.g. corridor:airport_rd_20261211
+    import_key TEXT,                -- unique across imports; NULL on the recorder's rows
+    place TEXT DEFAULT '',          -- where, for a row without a camera: "Kuril footbridge"
+    recording TEXT DEFAULT '',      -- the video it was seen in
+    vehicle_ref TEXT DEFAULT '',    -- the same vehicle's id at every camera of its dataset (corridor re-ID)
+    speed_kmh REAL,                 -- measured while in this camera's view
+    plate_img TEXT DEFAULT '',      -- a picture of the plate, under data/passed/
+    thumb_area TEXT DEFAULT ''      -- where `thumb` is: '' = data/passed/, 'corridor' = data/corridor/view/
 );
+"""
+SCHEMA = TABLE.format(name="passed_vehicles") + """
 CREATE INDEX IF NOT EXISTS ix_passed_cam ON passed_vehicles(camera_id, run_id, first_epoch);
 CREATE INDEX IF NOT EXISTS ix_passed_created ON passed_vehicles(created_at);
 CREATE INDEX IF NOT EXISTS ix_passed_plate ON passed_vehicles(plate_norm);
+CREATE INDEX IF NOT EXISTS ix_passed_time ON passed_vehicles(first_epoch);
+CREATE INDEX IF NOT EXISTS ix_passed_vehicle ON passed_vehicles(dataset, vehicle_ref);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_passed_import ON passed_vehicles(import_key);
 """
+# Columns a table made before imported rows existed already has, in the order a rebuild copies them.
+OLD_COLUMNS = ("id", "camera_id", "run_id", "track_id", "cls", "colour", "first_video_t", "last_video_t", "first_wall",
+               "last_wall", "first_epoch", "last_epoch", "frames", "width_px", "thumb", "plate_status", "plate_bn",
+               "plate_en", "plate_norm", "plate_conf", "plate_px", "look_vlm", "created_at")
 
 
 def ensure_schema(store) -> None:
     with store.lock:
+        cols = {r[1]: r[3] for r in store.db.execute("PRAGMA table_info(passed_vehicles)")}
+        if cols.get("camera_id"):           # NOT NULL: made before imported rows existed
+            _rebuild(store.db, [c for c in OLD_COLUMNS if c in cols])
         store.db.executescript(SCHEMA)
         store.db.commit()
+
+
+def _rebuild(db, columns) -> None:
+    """Copy the table into the current shape (SQLite cannot drop a NOT NULL in place), in one transaction: either
+    every row is in the new table or nothing changed. Nothing refers to passed_vehicles, so dropping it is safe."""
+    db.commit()
+    cols = ",".join(columns)
+    db.execute("BEGIN")
+    try:
+        db.execute("DROP TABLE IF EXISTS passed_vehicles_new")
+        db.execute(TABLE.format(name="passed_vehicles_new"))
+        db.execute(f"INSERT INTO passed_vehicles_new ({cols}) SELECT {cols} FROM passed_vehicles")
+        db.execute("DROP TABLE passed_vehicles")          # its indexes go with it; SCHEMA makes them again
+        db.execute("ALTER TABLE passed_vehicles_new RENAME TO passed_vehicles")
+        db.execute("COMMIT")
+    except Exception:
+        db.execute("ROLLBACK")
+        raise
 
 
 def passed_dir(data_dir) -> Path:
@@ -447,21 +512,32 @@ def purge(store, data_dir, days: Optional[float] = None, now: Optional[float] = 
     """Delete passed-vehicle records older than `days` (PASSED_RETENTION_DAYS) and their thumbnails.
 
     Also removes thumbnails no record refers to once they are a day old (a camera that was deleted takes its
-    records with it by cascade but not its files). dry_run counts only."""
+    records with it by cascade but not its files). dry_run counts only. Imported rows (passed_import) stay until
+    import_expires_at() (60 days from 2026-12-12), then all go at once."""
     ensure_schema(store)
     now = time.time() if now is None else now
     days = retention_days() if days is None else days
     cutoff = now - days * DAY
-    old = store.q("SELECT id, thumb FROM passed_vehicles WHERE created_at < ?", (cutoff,))
+    old = store.q("SELECT id, thumb FROM passed_vehicles WHERE created_at < ? AND source = ?", (cutoff, CAMERA))
+    expires = import_expires_at()
+    out_imported = 0
+    if now >= expires:                      # the demo's imported rows all go on one fixed date
+        imp = store.q("SELECT id, thumb FROM passed_vehicles WHERE source != ?", (CAMERA,))
+        out_imported = len(imp)
+        old = old + imp
     root = passed_dir(data_dir)
-    out = {"rows": len(old), "cutoff": cutoff, "days": days, "files": 0, "bytes": 0, "dry_run": dry_run}
+    out = {"rows": len(old), "cutoff": cutoff, "days": days, "files": 0, "bytes": 0, "dry_run": dry_run,
+           "imported_rows": out_imported, "imported_expire_at": expires}
     paths = [root / r["thumb"] for r in old if r["thumb"]]
     if not dry_run and old:
         with store.lock:
             store.db.executemany("DELETE FROM passed_vehicles WHERE id=?", [(r["id"],) for r in old])
             store.db.commit()
-    keep = {r["thumb"] for r in store.q("SELECT thumb FROM passed_vehicles WHERE created_at >= ? AND thumb != ''",
-                                        (cutoff,))}
+    gone = {r["id"] for r in old}
+    keep = set()
+    for r in store.q("SELECT id, thumb, thumb_area, plate_img FROM passed_vehicles WHERE thumb != '' OR plate_img != ''"):
+        if r["id"] not in gone:
+            keep.update(p for p in ((r["thumb"] if not r["thumb_area"] else ""), r["plate_img"]) if p)
     if root.is_dir():
         for p in root.rglob("*.jpg"):
             if str(p.relative_to(root)) not in keep and now - p.stat().st_mtime > DAY:

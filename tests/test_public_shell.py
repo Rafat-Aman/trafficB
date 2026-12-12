@@ -70,6 +70,26 @@ class PublicPagesTests(ServerScratch):
             self.assertEqual(self.call("GET", path)[1].get("cache-control"), "no-cache", path)
 
 
+class VisitorPreviewTests(unittest.TestCase):
+    """What a visitor sees behind the sign-in card (web/preview.js) is invented, asks the server for nothing, and
+    cannot be reached with the keyboard or a screen reader."""
+
+    WEB = __import__("pathlib").Path(__file__).resolve().parents[1] / "web"
+
+    def test_the_preview_is_made_up_and_inert(self):
+        src = (self.WEB / "preview.js").read_text()
+        code = re.sub(r"/\*.*?\*/", "", src, flags=re.S)                     # the rules in its comment may name them
+        for banned in ("<a ", "<a>", "<button", "<input", "<select", "<textarea", "href", "tabindex", "onclick",
+                       "fetch(", "XMLHttpRequest", "AuthGate", "/api/", "DHAKA", "METRO"):
+            self.assertNotIn(banned, code, banned)
+        self.assertIn("DEMO-XX", code)                                          # fake plates look fake
+        app = (self.WEB / "app.js").read_text()
+        visitor = app.split("function pageDashboardVisitor", 1)[1].split("\n  }\n", 1)[0]
+        self.assertIn('aria-hidden="true" inert', visitor)
+        self.assertNotIn("api(", visitor)                                       # nothing is fetched for it
+        self.assertIn('src="/static/preview.js', (self.WEB / "index.html").read_text())
+
+
 class ProtectedApiTests(ServerScratch):
     def protected_routes(self):
         """Every /api/ route and method of the app, except the sign-in ones and the GPU worker's signed links."""

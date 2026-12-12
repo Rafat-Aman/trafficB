@@ -10,7 +10,7 @@ Wiring (the only edits server.py needs; see docs/VEHICLES.md):
 Endpoints (staff = controller or admin; drivers get 403 from the server's fail-shut /api guard AND from `require`
 here - do NOT list any of these in DRIVER_API). `/api/vehicles` already belongs to the cross-camera journeys, so
 everything here is under /api/passed.
-    GET  /vehicles                       page
+    GET  /passed                         page
     GET  /api/passed/cameras             cameras with how many passed vehicles each has
     GET  /api/passed/runs?camera_id=     the runs of one camera that have records, newest first
     GET  /api/passed                     the list. camera_id, run_id (default: the camera's newest run; "all" for every
@@ -20,7 +20,15 @@ everything here is under /api/passed.
     GET  /api/passed/{id}                one vehicle: the record, its sighting and its journey if linked
     GET  /api/passed/{id}/thumb          its thumbnail
     GET  /api/passed/{id}/similar?k=     look-alike suggestions (read-only; never links anything)
+    GET  /api/passed/{id}/plate          the picture of its plate (imported rows)
     GET  /api/passed/lookalike/status    what the look-alike index holds
+    GET  /api/passed/facets              the places (cameras and imported footbridges), classes and days to filter by
+    GET  /api/passed/import              ADMIN: what is imported, and whether a bundle waits in <data>/import/
+    POST /api/passed/import?dry_run=     ADMIN: load a bundle (the request body; empty = the waiting file); audited
+
+Rows imported from results processed elsewhere (surveillance/passed_import.py) have no camera here: their `place` names
+where they were seen, and `vehicle_ref` links the same vehicle across that dataset's cameras (the corridor's re-ID).
+`place` filters take "cam:<id>" or "place:<name>"; `day` is a date in Dhaka time.
 """
 
 from __future__ import annotations
@@ -29,35 +37,42 @@ import csv
 import io
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 
 from . import lookalike as la
 from . import passed as pv
+from . import passed_import as PI
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 MAX_LIMIT = 500
 FIND_LIMIT = 50
 EXPORT_BATCH = 1000
 MAX_EXPORT_ROWS = 500_000
+MAX_UPLOAD = 160 * 2 ** 20          # an import bundle sent from the page
+DHAKA = timezone(timedelta(hours=6))
 
 # A record plus what lives elsewhere: the camera, and the global id / tracklet of the same vehicle (read, never
 # copied: the linker revises global ids after the fact). Correlated sub-selects, not a join, so a tracker id that
 # somehow has two tracklets cannot double a row.
 _TRACK = "t.camera_id=p.camera_id AND t.run_id=p.run_id AND t.track_id=p.track_id"
-BASE = ("SELECT p.*, c.name AS camera_name, c.location AS camera_location,"
+BASE = ("SELECT p.*, COALESCE(c.name, p.place) AS camera_name, COALESCE(c.location, '') AS camera_location,"
         f" (SELECT t.global_id FROM tracklets t WHERE {_TRACK} ORDER BY t.id DESC LIMIT 1) AS global_id,"
-        f" (SELECT t.id FROM tracklets t WHERE {_TRACK} ORDER BY t.id DESC LIMIT 1) AS tracklet_id"
+        f" (SELECT t.id FROM tracklets t WHERE {_TRACK} ORDER BY t.id DESC LIMIT 1) AS tracklet_id,"
+        " (SELECT COUNT(*) FROM passed_vehicles s WHERE p.vehicle_ref != '' AND s.dataset=p.dataset"
+        " AND s.vehicle_ref=p.vehicle_ref) AS n_sightings"
         " FROM passed_vehicles p LEFT JOIN cameras c ON c.id=p.camera_id")
 FROM_WHERE = " FROM passed_vehicles p"
 
 _GID = re.compile(r"^g(?:id)?[:#]?(\d+)$", re.I)
 _TID = re.compile(r"^(?:#|id:|t:|track:)(\d+)$", re.I)
+_VREF = re.compile(r"^(?:dv|c)-0*(\d+)$", re.I)           # an imported vehicle's number as the pages show it: DV-001000
 
 
 def to_epoch(value, name) -> Optional[float]:
@@ -74,15 +89,39 @@ def to_epoch(value, name) -> Optional[float]:
         raise HTTPException(400, f"{name} must be epoch seconds or an ISO date like 2026-10-30T09:00") from None
 
 
+def day_range(day) -> tuple:
+    """Epoch seconds [start, end) of a calendar day in Dhaka time, from YYYY-MM-DD."""
+    try:
+        d = datetime.strptime(str(day), "%Y-%m-%d").replace(tzinfo=DHAKA)
+    except ValueError:
+        raise HTTPException(400, "day must be a date like 2026-12-11") from None
+    return d.timestamp(), (d + timedelta(days=1)).timestamp()
+
+
 def like(text: str) -> str:
     return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def build_filter(store, *, camera_id=None, run_id=None, q=None, plate=None, cls=None, colour=None, gid=None,
-                 since=None, until=None, status=None, newest_run=True) -> tuple:
+                 since=None, until=None, status=None, newest_run=True, place=None, day=None, source=None) -> tuple:
     """(where sql, args, resolved run id). Every part is a bound parameter; nothing typed by a user reaches the SQL."""
     where, args = [], []
     run = None
+    if place:
+        if str(place).startswith("cam:"):
+            camera_id = _int(str(place)[4:], "place")
+        elif str(place).startswith("place:") and len(str(place)) > 6:
+            where.append("p.camera_id IS NULL AND p.place=?")
+            args.append(str(place)[6:])
+        else:
+            raise HTTPException(400, "place must be cam:<id> or place:<name>")
+    if source:
+        where.append("p.source=?")
+        args.append(str(source))
+    if day:
+        lo, hi = day_range(day)
+        where.append("p.first_epoch >= ? AND p.first_epoch < ?")
+        args += [lo, hi]
     if camera_id is not None:
         where.append("p.camera_id=?")
         args.append(camera_id)
@@ -139,6 +178,9 @@ def build_filter(store, *, camera_id=None, run_id=None, q=None, plate=None, cls=
             elif _TID.match(tok):
                 where.append("p.track_id=?")
                 args.append(int(_TID.match(tok).group(1)))
+            elif _VREF.match(tok):
+                where.append("p.vehicle_ref=?")
+                args.append(_VREF.match(tok).group(1))
             elif _GID.match(tok):
                 where.append("(p.camera_id, p.run_id, p.track_id) IN (SELECT t.camera_id, t.run_id, t.track_id"
                              " FROM tracklets t WHERE t.global_id=?)")
@@ -162,15 +204,17 @@ ORDER = " ORDER BY COALESCE(p.first_epoch, p.created_at) DESC, p.id DESC"
 
 def public(row: dict) -> dict:
     """What leaves the server: no file paths, no search key."""
-    out = {k: v for k, v in row.items() if k not in ("thumb", "plate_norm")}
+    out = {k: v for k, v in row.items() if k not in ("thumb", "plate_norm", "plate_img", "thumb_area", "import_key")}
     out["thumb_url"] = f"/api/passed/{row['id']}/thumb" if row.get("thumb") else ""
+    out["plate_img_url"] = f"/api/passed/{row['id']}/plate" if row.get("plate_img") else ""
     out["plate"] = row.get("plate_bn") or row.get("plate_en") or ""
     return out
 
 
 CSV_COLUMNS = ("id", "camera_id", "camera", "run_id", "track_id", "global_id", "class", "colour", "first_seen",
                "last_seen", "first_video_s", "last_video_s", "plate_status", "plate_bn", "plate_en",
-               "plate_confidence", "plate_width_px", "vehicle_width_px")
+               "plate_confidence", "plate_width_px", "vehicle_width_px", "source", "recording", "vehicle_ref",
+               "speed_kmh")
 
 
 def _cell(v):
@@ -184,17 +228,20 @@ def csv_row(r: dict) -> list:
     return [_cell(v) for v in (r["id"], r["camera_id"], r.get("camera_name") or "", r["run_id"], r["track_id"],
                                r.get("global_id"), r["cls"], r["colour"], r["first_wall"], r["last_wall"],
                                r["first_video_t"], r["last_video_t"], r["plate_status"], r["plate_bn"], r["plate_en"],
-                               r["plate_conf"], r["plate_px"], r["width_px"])]
+                               r["plate_conf"], r["plate_px"], r["width_px"], r.get("source") or "",
+                               r.get("recording") or "", r.get("vehicle_ref") or "", r.get("speed_kmh"))]
 
 
 def make_router(store, current_user, require, controller: str = "controller", admin: str = "admin", *,
                 data_dir=None, web_dir: Optional[Path] = None, index: Optional[la.LookalikeIndex] = None,
                 now_fn: Callable = time.time) -> APIRouter:
-    pv.ensure_schema(store)
+    PI.ensure_schema(store)
     router = APIRouter()
     staff = require(controller)
+    admin_only = require(admin)
     page = (web_dir or WEB) / "vehicles.html"
     root = pv.passed_dir(data_dir) if data_dir is not None else None
+    corridor_root = Path(data_dir) / "corridor" / "view" if data_dir is not None else None
     index = index or la.LookalikeIndex(store)
 
     def row_or_404(pid: int) -> dict:
@@ -225,21 +272,88 @@ def make_router(store, current_user, require, controller: str = "controller", ad
             " r.started_at, r.mode, r.status FROM passed_vehicles p LEFT JOIN runs r ON r.id=p.run_id"
             " WHERE p.camera_id=? GROUP BY p.run_id ORDER BY p.run_id DESC LIMIT 100", (camera_id,))}
 
-    def filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, newest_run=True):
+    def filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, newest_run=True, place=None,
+                day=None, source=None):
         return build_filter(store, camera_id=camera_id, run_id=run_id, q=q, plate=plate, cls=cls, colour=colour,
-                            gid=gid, since=since, until=until, status=status, newest_run=newest_run)
+                            gid=gid, since=since, until=until, status=status, newest_run=newest_run, place=place,
+                            day=day, source=source)
+
+    @router.get("/api/passed/facets")
+    def facets(user=Depends(staff)):
+        """What the page's filters offer: every place with vehicles (cameras here, imported footbridges), the classes
+        and the days (Dhaka time) that occur, and how many rows in all."""
+        places = []
+        for r in store.q("SELECT p.camera_id, c.name AS camera_name, c.location AS camera_location, p.place, p.source,"
+                         " COUNT(*) AS vehicles, MIN(p.first_epoch) AS first, MAX(p.first_epoch) AS last"
+                         " FROM passed_vehicles p LEFT JOIN cameras c ON c.id=p.camera_id"
+                         " GROUP BY p.camera_id, p.place, p.source ORDER BY p.source, MIN(p.first_epoch)"):
+            cam = r["camera_id"] is not None
+            places.append({"key": f"cam:{r['camera_id']}" if cam else f"place:{r['place']}",
+                           "name": (r["camera_name"] or f"camera {r['camera_id']}") if cam else r["place"],
+                           "location": r["camera_location"] or "", "source": r["source"] or pv.CAMERA,
+                           "vehicles": r["vehicles"], "first": r["first"], "last": r["last"]})
+        classes = store.q("SELECT cls, COUNT(*) AS n FROM passed_vehicles WHERE cls != '' GROUP BY cls ORDER BY n DESC")
+        days = store.q("SELECT date(first_epoch + 21600, 'unixepoch') AS day, COUNT(*) AS n FROM passed_vehicles"
+                       " WHERE first_epoch IS NOT NULL GROUP BY day ORDER BY day DESC")
+        total = store.q("SELECT COUNT(*) AS n, SUM(plate_status IN ('read', 'partial', 'conflict')) AS plates"
+                        " FROM passed_vehicles")[0]
+        refs = store.q("SELECT COUNT(*) AS vehicles, SUM(n > 1) AS linked FROM (SELECT COUNT(*) AS n FROM passed_vehicles"
+                       " WHERE vehicle_ref != '' GROUP BY dataset, vehicle_ref)")[0]
+        return {"places": places, "classes": classes, "days": days, "total": total["n"], "plates_read": total["plates"] or 0,
+                "tracked_vehicles": refs["vehicles"] or 0, "linked_vehicles": refs["linked"] or 0,
+                "retention_days": pv.retention_days()}
+
+    @router.get("/api/passed/import")
+    def import_status(user=Depends(admin_only)):
+        return {"imports": PI.imports(store), "pending": PI.pending(store, data_dir) if data_dir is not None else None,
+                "bundle_name": PI.BUNDLE_NAME, "max_mb": MAX_UPLOAD // 2 ** 20}
+
+    @router.post("/api/passed/import")
+    async def import_bundle(request: Request, dry_run: bool = False, user=Depends(admin_only)):
+        """Load a bundle made by tools/passed_import.py: the request body, or with an empty body the file waiting in
+        <data>/import/. Idempotent; a dry run says what would change."""
+        if data_dir is None:
+            raise HTTPException(409, "This server has no data folder")
+        buf, size = bytearray(), 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_UPLOAD:
+                raise HTTPException(413, f"The bundle is larger than {MAX_UPLOAD // 2 ** 20} MB")
+            buf += chunk
+        raw, where = bytes(buf), "uploaded"
+        if not raw:
+            path = PI.pending_path(data_dir)
+            if not path.is_file():
+                raise HTTPException(404, f"No bundle was sent, and none waits in the data folder ({PI.PENDING_DIR}/"
+                                         f"{PI.BUNDLE_NAME})")
+            raw, where = path.read_bytes(), "from the data folder"
+        sha = PI.sha256_of(raw)
+        try:
+            bundle = PI.read(raw)
+            out = await run_in_threadpool(PI.load, store, data_dir, bundle, sha256=sha,
+                                          who=user.get("name") or user.get("username") or "", dry_run=dry_run)
+        except PI.BundleError as e:
+            raise HTTPException(400, str(e)) from None
+        if not dry_run:
+            n = sum(d["inserted"] + d["updated"] + d["deleted"] for d in out["datasets"])
+            store.audit(user, "passed.import", "passed_vehicles", "", f"bundle {sha[:12]} {where}: {n} rows changed in "
+                        f"{len(out['datasets'])} datasets", user.get("address", ""))
+        return out
 
     @router.get("/api/passed")
     def listing(camera_id: Optional[int] = None, run_id: Optional[str] = None, q: Optional[str] = None,
                 plate: Optional[str] = None, cls: Optional[str] = None, colour: Optional[str] = None,
                 gid: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,
-                status: Optional[str] = None, limit: int = Query(100, ge=1, le=MAX_LIMIT),
+                status: Optional[str] = None, place: Optional[str] = None, day: Optional[str] = None,
+                source: Optional[str] = None, limit: int = Query(100, ge=1, le=MAX_LIMIT),
                 offset: int = Query(0, ge=0), user=Depends(staff)):
-        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status)
+        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, place=place,
+                                   day=day, source=source)
         total = store.q("SELECT COUNT(*) AS n" + FROM_WHERE + where, args)[0]["n"]
         rows = store.q(BASE + where + ORDER + " LIMIT ? OFFSET ?", (*args, limit, offset))
         # how the plates of this selection came out, ignoring a status filter so the chips stay clickable
-        w2, a2, _ = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, None)
+        w2, a2, _ = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, None, place=place, day=day,
+                            source=source)
         counts = {r["plate_status"]: r["n"] for r in store.q(
             "SELECT plate_status, COUNT(*) AS n" + FROM_WHERE + w2 + " GROUP BY plate_status", a2)}
         return {"items": [public(r) for r in rows], "total": total, "limit": limit, "offset": offset,
@@ -249,10 +363,12 @@ def make_router(store, current_user, require, controller: str = "controller", ad
     def export(camera_id: Optional[int] = None, run_id: Optional[str] = None, q: Optional[str] = None,
                plate: Optional[str] = None, cls: Optional[str] = None, colour: Optional[str] = None,
                gid: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,
-               status: Optional[str] = None, user=Depends(staff)):
-        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status)
-        store.audit(user, "passed.export", "passed_vehicles", "", f"camera {camera_id} run {run} q={q!r} plate={plate!r}",
-                    user.get("address", ""))
+               status: Optional[str] = None, place: Optional[str] = None, day: Optional[str] = None,
+               source: Optional[str] = None, user=Depends(staff)):
+        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, place=place,
+                                   day=day, source=source)
+        store.audit(user, "passed.export", "passed_vehicles", "", f"camera {camera_id} place {place!r} run {run} "
+                    f"day {day!r} q={q!r} plate={plate!r}", user.get("address", ""))
 
         def chunks():
             buf = io.StringIO()
@@ -293,7 +409,11 @@ def make_router(store, current_user, require, controller: str = "controller", ad
         rows = store.q(BASE + where + ORDER + " LIMIT 1000", args)
         groups: dict = {}
         for r in rows:
-            groups.setdefault(("g", r["global_id"]) if r["global_id"] else ("p", r["id"]), []).append(r)
+            key = ("g", r["global_id"]) if r["global_id"] else (("v", r["dataset"], r["vehicle_ref"]) if r["vehicle_ref"]
+                                                                 else ("p", r["id"]))
+            groups.setdefault(key, []).append(r)
+        for key in [k for k in groups if k[0] == "v"]:      # an imported vehicle: all of its sightings, not only the hits
+            groups[key] = _imported_journey(key[1], key[2], full=True)
         if gid not in (None, "") and ("g", _int(gid, "gid")) not in groups:
             groups[("g", _int(gid, "gid"))] = []             # known to the linker even if no record of it survives
         items = [item for item in (_find_item(key, rs) for key, rs in groups.items()) if item]
@@ -316,6 +436,14 @@ def make_router(store, current_user, require, controller: str = "controller", ad
             " t.link_source, c.name AS camera_name, c.location AS camera_location FROM tracklets t"
             " LEFT JOIN cameras c ON c.id=t.camera_id WHERE t.global_id=? ORDER BY t.t_cross", (gid,))
 
+    def _imported_journey(dataset, ref, full=False):
+        """The sightings of one imported vehicle (the same vehicle_ref in its dataset), earliest first."""
+        cols = BASE if full else ("SELECT p.id, p.place, p.recording, p.first_epoch, p.last_epoch, p.first_wall,"
+                                  " p.plate_status, p.plate_en, p.plate_conf, p.speed_kmh, p.cls,"
+                                  " p.thumb != '' AS has_thumb, p.plate_img != '' AS has_plate FROM passed_vehicles p")
+        return store.q(cols + " WHERE p.dataset=? AND p.vehicle_ref=? ORDER BY p.first_epoch, p.id"
+                       + ("" if full else " LIMIT 20"), (dataset, ref))
+
     def _find_item(key, rs):
         gid = key[1] if key[0] == "g" else None
         journey = _journey(gid) if gid else []
@@ -325,24 +453,37 @@ def make_router(store, current_user, require, controller: str = "controller", ad
         last = max(seen, key=lambda s: s["epoch"] or 0)
         best = next((r for r in rs if r["plate_status"] == pv.READ), None) or \
             next((r for r in rs if r["plate_status"] == pv.PARTIAL), None) or (rs[0] if rs else None)
-        newest = rs[0] if rs else None
-        return {"global_id": gid, "cls": (best or {}).get("cls") or (journey[-1]["cls"] if journey else ""),
+        newest = max(rs, key=lambda r: (r["first_epoch"] or 0, r["id"])) if rs else None
+        return {"global_id": gid, "vehicle_ref": key[2] if key[0] == "v" else "", "cls": (best or {}).get("cls") or (journey[-1]["cls"] if journey else ""),
                 "colour": (best or {}).get("colour", ""), "plate": (best or {}).get("plate_bn") or
                 (best or {}).get("plate_en") or "", "plate_status": (best or {}).get("plate_status", ""),
                 "passed_id": newest["id"] if newest else None,
                 "thumb_url": f"/api/passed/{newest['id']}/thumb" if newest and newest["thumb"] else "",
                 "sightings": max(len(rs), len(journey)),
-                "cameras": len({s["camera_id"] for s in seen}), "last_seen": last}
+                "cameras": len({s["camera_id"] if s["camera_id"] is not None else s["camera_name"] for s in seen}),
+                "last_seen": last}
+
+    def picture(rel, base):
+        """A file under `base`, or 404: no symlinked file, nothing outside the folder (the folder itself may be a link,
+        as the corridor's view often is on a laptop)."""
+        if not rel or base is None:
+            raise HTTPException(404, "No picture")
+        p = base / rel
+        if p.is_symlink() or not p.is_file() or base.resolve() not in p.resolve().parents:
+            raise HTTPException(404, "No picture")
+        return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
     @router.get("/api/passed/{pid}/thumb")
     def thumb(pid: int, user=Depends(staff)):
-        r = store.q("SELECT thumb FROM passed_vehicles WHERE id=?", (pid,))
-        if not r or not r[0]["thumb"] or root is None:
+        r = store.q("SELECT thumb, thumb_area FROM passed_vehicles WHERE id=?", (pid,))
+        if not r:
             raise HTTPException(404, "No picture")
-        p = root / r[0]["thumb"]
-        if p.is_symlink() or not p.is_file() or root.resolve() not in p.resolve().parents:
-            raise HTTPException(404, "No picture")
-        return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+        return picture(r[0]["thumb"], corridor_root if r[0]["thumb_area"] == "corridor" else root)
+
+    @router.get("/api/passed/{pid}/plate")
+    def plate_picture(pid: int, user=Depends(staff)):
+        r = store.q("SELECT plate_img FROM passed_vehicles WHERE id=?", (pid,))
+        return picture(r[0]["plate_img"] if r else "", root)
 
     @router.get("/api/passed/{pid}/similar")
     def similar(pid: int, k: int = Query(la.DEFAULT_K, ge=1, le=la.MAX_K), same_class: bool = True,
@@ -364,6 +505,11 @@ def make_router(store, current_user, require, controller: str = "controller", ad
         r = row_or_404(pid)
         out = public(r)
         out["journey"] = _journey(r["global_id"]) if r["global_id"] else []
+        # an imported vehicle: its sightings at the other cameras of its dataset (the corridor's re-ID), in order
+        out["sightings"] = [{**{k: v for k, v in x.items() if not k.startswith("has_")},
+                             "thumb_url": f"/api/passed/{x['id']}/thumb" if x["has_thumb"] else "",
+                             "plate_img_url": f"/api/passed/{x['id']}/plate" if x["has_plate"] else ""}
+                            for x in _imported_journey(r["dataset"], r["vehicle_ref"])] if r.get("vehicle_ref") else []
         return out
 
     return router
@@ -376,4 +522,5 @@ def build(store, data_dir, current_user, require, controller: str = "controller"
     router = make_router(store, current_user, require, controller, admin, data_dir=data_dir, web_dir=web_dir,
                          index=index)
     return SimpleNamespace(router=router, index=index,
-                           purge=pv.PurgeLoop(store, data_dir, interval_s=purge_interval_s))
+                           purge=pv.PurgeLoop(store, data_dir, interval_s=purge_interval_s),
+                           load_pending=lambda log=print: PI.load_pending(store, data_dir, log=log))

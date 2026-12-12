@@ -1,5 +1,5 @@
-/* Control-room overview helpers (used by app.js pageDashboard): a line chart with its average, highest and lowest
-   points, and a small map of Dhaka with the camera positions. Text from the server goes in through textContent. */
+/* Control-room overview helper (used by app.js pageDashboard): a line chart with its average, highest and lowest
+   points. Text from the server goes in through textContent. */
 (function () {
   "use strict";
   const NS = "http://www.w3.org/2000/svg";
@@ -98,59 +98,5 @@
     hit.addEventListener("mouseleave", () => { hideTip(); cursor.setAttribute("opacity", 0); });
   }
 
-  // ------------------------------------------------------------------ the map (Leaflet + OpenStreetMap tiles)
-  let leafletReady = null;
-  function loadLeaflet() {
-    if (window.L) return Promise.resolve();
-    if (leafletReady) return leafletReady;
-    const tag = (name, attrs) => new Promise((resolve, reject) => {
-      const n = document.createElement(name);
-      Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v));
-      n.onload = resolve; n.onerror = () => reject(new Error("the map library did not load"));
-      document.head.appendChild(n);
-    });
-    leafletReady = Promise.all([
-      tag("link", { rel: "stylesheet", href: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
-                    integrity: "sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=", crossorigin: "anonymous" }),
-      tag("script", { src: "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
-                      integrity: "sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=", crossorigin: "anonymous" }),
-    ]).catch((e) => { leafletReady = null; throw e; });
-    return leafletReady;
-  }
-
-  /* miniMap(box, api, { selected, onSelect }) -> { select(id), destroy() }.
-     Cameras placed on the camera map show as dots; the selected one gets a soft ring for its field of view. */
-  async function miniMap(box, api, opts) {
-    const [cfg, placed] = await Promise.all([api("/api/map/config"), api("/api/map/cameras"), loadLeaflet()]);
-    const map = L.map(box, { zoomControl: false, attributionControl: true, scrollWheelZoom: false }).setView(cfg.centre, cfg.zoom);
-    L.control.zoom({ position: "topright" }).addTo(map);
-    L.tileLayer(cfg.osm.url, { maxZoom: cfg.osm.max_zoom, attribution: cfg.osm.attribution, className: "dash-tiles" }).addTo(map);
-    const cams = (placed.cameras || []).filter((c) => c.geo && c.geo.lat != null);
-    const marks = {};
-    let ring = null;
-    cams.forEach((c) => {
-      const icon = L.divIcon({ className: "dash-pin-wrap", html: `<span class="dash-pin${["running", "starting", "reconnecting"].includes(c.state) ? " live" : ""}"></span>`,
-                               iconSize: [18, 18], iconAnchor: [9, 9] });
-      const m = L.marker([c.geo.lat, c.geo.lon], { icon, title: c.name, keyboard: true }).addTo(map);
-      m.on("click", () => opts.onSelect && opts.onSelect(c.id));
-      marks[c.id] = m;
-    });
-    function select(id) {
-      if (ring) { ring.remove(); ring = null; }
-      const c = cams.find((k) => k.id === id);
-      Object.entries(marks).forEach(([k, m]) => { const e = m.getElement(); if (e) e.classList.toggle("sel", +k === id); });
-      if (!c) return;
-      ring = L.circle([c.geo.lat, c.geo.lon], { radius: Math.max(120, (c.geo.range_m || 150) * 1.2), color: "#7cc242", weight: 1.5,
-                                                fillColor: "#7cc242", fillOpacity: 0.22, interactive: false }).addTo(map);
-      map.setView([c.geo.lat, c.geo.lon], Math.max(map.getZoom(), 15), { animate: true });
-    }
-    if (cams.length > 1) map.fitBounds(cams.map((c) => [c.geo.lat, c.geo.lon]), { padding: [40, 40], maxZoom: 15 });
-    if (opts.selected != null) select(opts.selected);
-    setTimeout(() => map.invalidateSize(), 60);
-    const ro = new ResizeObserver(() => map.invalidateSize());
-    ro.observe(box);
-    return { select, placedCount: cams.length, isPlaced: (id) => cams.some((c) => c.id === id), destroy() { ro.disconnect(); map.remove(); } };
-  }
-
-  window.Dash = { lineChart, miniMap };
+  window.Dash = { lineChart };
 })();

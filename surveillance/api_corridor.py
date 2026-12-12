@@ -90,11 +90,111 @@ def landing_sites(scene: dict) -> dict:
                                                     "start": clock(best[0]), "end": clock(best[1])}}
 
 
+def corridor_summary(scene: dict, vehicles: list, stats: dict) -> dict:
+    """The corridor in a few numbers, for the dashboard's tiles: no plates, no vehicle ids, nothing per vehicle."""
+    from collections import Counter
+    names = {c["id"]: c.get("name") or c["id"] for c in scene.get("cameras", [])}
+    order = [c["id"] for c in scene.get("cameras", [])]
+    seen_at = Counter(cam for v in vehicles for cam in v.get("seen", []))
+    by_n = Counter(len(v.get("seen", [])) for v in vehicles)
+    journeys = []
+    for key, j in (stats.get("journeys") or {}).items():
+        a, _, b = key.partition("->")
+        journeys.append({"from": a, "to": b, "from_name": names.get(a, a), "to_name": names.get(b, b), "vehicles": j.get("n", 0),
+                         "travel_s": (j.get("travel_s") or {}).get("median"), "kmh": (j.get("kmh") or {}).get("median"),
+                         "kmh_p15": (j.get("kmh") or {}).get("p15"), "kmh_p85": (j.get("kmh") or {}).get("p85"),
+                         "adjacent": order.index(b) - order.index(a) == 1 if a in order and b in order else False})
+    journeys.sort(key=lambda j: (not j["adjacent"], order.index(j["from"]) if j["from"] in order else 99))
+    sites = landing_sites(scene)
+    return {"available": True, "title": scene.get("title") or "", "vehicles": len(vehicles),
+            "sightings": sum(seen_at.values()), "cameras": [{"id": c, "name": names[c], "vehicles": seen_at.get(c, 0)} for c in order],
+            "seen_by": {str(k): by_n.get(k, 0) for k in range(1, len(order) + 1)},
+            "followed": sum(n for k, n in by_n.items() if k > 1), "links": (stats.get("matching") or {}).get("links"),
+            "plates": sum(1 for v in vehicles if v.get("plate")), "classes": dict(Counter(v.get("cls") or "?" for v in vehicles).most_common(6)),
+            "journeys": journeys, "all_three": sites.get("all_three"),
+            "recorded": {"start": min((r["start"] for c in sites["cameras"] for r in c["recordings"]), default=None),
+                         "end": max((r["end"] for c in sites["cameras"] for r in c["recordings"]), default=None)}}
+
+
+_VIEW_CACHE = {}
+
+
+def load_view(base: Path):
+    """(scene, vehicles, stats) of a built view folder, read once per build (vehicles.json is ~11 MB), or None."""
+    files = [Path(base) / n for n in ("scene.json", "vehicles.json", "stats.json")]
+    if not all(f.is_file() for f in files):
+        return None
+    key = (str(base),) + tuple(f.stat().st_mtime_ns for f in files)
+    if _VIEW_CACHE.get("key") != key:
+        scene, veh, st = (json.loads(f.read_text()) for f in files)
+        _VIEW_CACHE.clear()
+        _VIEW_CACHE.update(key=key, value=(scene, veh.get("vehicles", []), st))
+    return _VIEW_CACHE["value"]
+
+
+def _hist(values, step, top):
+    """Counts in bins [0, step), [step, 2 step) ... up to `top`; everything above `top` in the last bin."""
+    n = int(top // step)
+    counts = [0] * n
+    for v in values:
+        if v is None or v < 0:
+            continue
+        counts[min(n - 1, int(v // step))] += 1
+    return {"step": step, "top": top, "counts": counts}
+
+
+def _median(values):
+    v = sorted(x for x in values if x is not None)
+    if not v:
+        return None
+    m = len(v) // 2
+    return round(v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2, 1)
+
+
+def corridor_charts(scene: dict, vehicles: list, stats: dict) -> dict:
+    """What the dashboard draws of the corridor (numbers only, nothing per vehicle): vehicles per minute at each
+    camera on the shared clock, the spread of journey times and speeds between neighbouring cameras, and the
+    classes."""
+    from collections import Counter
+    out = corridor_summary(scene, vehicles, stats)
+    start = datetime.fromisoformat(scene["timeline_start"])
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=DHAKA)
+    per = stats.get("per_minute") or {}
+    last = max((int(m) for cam in per.values() for m in cam), default=-1)
+    out["per_minute"] = {
+        "labels": [(start + timedelta(minutes=m)).astimezone(DHAKA).strftime("%H:%M") for m in range(last + 1)],
+        "series": [{"id": c["id"], "name": c["name"],
+                    "values": [sum((per.get(c["id"]) or {}).get(str(m), {}).values()) for m in range(last + 1)]}
+                   for c in out["cameras"]]}
+    legs = []
+    for j in out["journeys"]:
+        if not j["adjacent"]:
+            continue
+        samples = (stats.get("journeys") or {}).get(f"{j['from']}->{j['to']}", {}).get("samples") or []
+        legs.append({**j, "travel_hist": _hist([x[0] for x in samples], 5, 120),
+                     "kmh_hist": _hist([x[1] for x in samples], 5, 80)})
+    out["legs"] = legs
+    samples = [x for j in legs for x in ((stats.get("journeys") or {}).get(f"{j['from']}->{j['to']}", {}).get("samples") or [])]
+    all_kmh = [x[1] for x in samples]
+    out["speed"] = {**_hist(all_kmh, 5, 80), "median": _median(all_kmh), "limit": 60, "n": len(all_kmh)}
+    by_cls = {}
+    for x in samples:
+        by_cls.setdefault(x[2] or "unknown", []).append(x[1])
+    out["speed_by_class"] = sorted(({"label": k, "kmh": _median(v), "n": len(v)} for k, v in by_cls.items() if len(v) >= 5),
+                                   key=lambda r: -r["kmh"])
+    classes = Counter(v.get("cls") or "unknown" for v in vehicles).most_common()
+    top, rest = classes[:7], classes[7:]
+    out["classes"] = [{"label": k, "n": n} for k, n in top] + ([{"label": "Other", "n": sum(n for _, n in rest)}] if rest else [])
+    return out
+
+
 def make_router(current_user, require, controller="controller", admin="admin", data_dir=None, web_dir=None):
     router = APIRouter()
     staff = require(controller)
     page = (web_dir or WEB) / "corridor.html"
-    base = Path(data_dir or ".") / "corridor" / "view"
+    # data_dir may be a function (server.py passes one, so a test that points the server elsewhere is obeyed)
+    view = lambda: Path((data_dir() if callable(data_dir) else data_dir) or ".") / "corridor" / "view"   # noqa: E731
 
     @router.get("/corridor")
     def corridor_page(user=Depends(current_user)):
@@ -106,7 +206,7 @@ def make_router(current_user, require, controller="controller", admin="admin", d
 
     @router.get("/api/landing/sites")
     def sites():
-        f = base / "scene.json"
+        f = view() / "scene.json"
         if not f.is_file():
             return {"site": None, "cameras": [], "corridor": [], "all_three": None}
         key = f.stat().st_mtime_ns
@@ -116,7 +216,7 @@ def make_router(current_user, require, controller="controller", admin="admin", d
 
     @router.get("/api/corridor/{rel:path}")
     def corridor_file(rel: str, user=Depends(staff)):
-        p = resolve(base, rel)
+        p = resolve(view(), rel)
         if p is None:
             raise HTTPException(404, "Not found")
         # (the /api/ guard marks every answer no-store: nothing from here stays in a cache after signing out)

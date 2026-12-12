@@ -19,9 +19,16 @@ for now"), and a session whose account no longer matches the lists stops working
 Roles are decided by the address, not by the database: a listed address always has the listed role (an account
 that held another role is corrected at start-up and the correction is written to the audit log), and nobody can
 change it from the accounts page.
+
+Invitations: an administrator can also let traffic police and drivers in from the accounts page, by Google address
+only (no username, no password). Those addresses live in the database (`site_invites`, managed by server.py) and are
+merged in here: an invited address is pinned to its invited role exactly like a listed one. The server's own lists
+stay authoritative: an address they name keeps their role, whatever the invitation says, and cannot be invited,
+changed or removed from the page. Administrators are never invited: they are set in the server's settings.
 """
 
 import os
+import sqlite3
 
 from .auth import ADMIN, CONTROLLER, DRIVER
 
@@ -29,6 +36,27 @@ ALL_METHODS = ("password", "otp", "google")
 WILDCARD = "*"
 REFUSED = "This site is invite-only for now"
 METHOD_OFF = "This sign-in method is turned off"
+INVITE_ROLES = (CONTROLLER, DRIVER)
+
+# Where invitations are read from: a function returning the Store whose `site_invites` count (server.py sets it, so a
+# test that swaps the server's store is obeyed). None: no invitations at all.
+_invite_store = None
+
+
+def use_invites(get_store):
+    global _invite_store
+    _invite_store = get_store
+
+
+def invited_roles():
+    """{email: role} of the administrator's invitations (the database half of the access list)."""
+    store = _invite_store() if _invite_store else None
+    if store is None:
+        return {}
+    try:
+        return {r["email"]: r["role"] for r in store.invites() if r["role"] in INVITE_ROLES}
+    except sqlite3.Error:                 # a database without the table, or busy: nobody is invited, never an error
+        return {}
 
 
 def _list(name):
@@ -75,9 +103,9 @@ def _norm(email):
     return (email or "").strip().lower()
 
 
-def explicit_role(email):
-    """The role an address is pinned to by name (never by the wildcard), or None. If an address appears on two
-    lists the stronger role wins, so a typo cannot demote the administrator."""
+def env_role(email):
+    """The role the server's own lists pin an address to (never by the wildcard), or None. If an address appears on
+    two lists the stronger role wins, so a typo cannot demote the administrator."""
     email = _norm(email)
     if not email:
         return None
@@ -88,6 +116,14 @@ def explicit_role(email):
     if email in driver_emails():
         return DRIVER
     return None
+
+
+def explicit_role(email):
+    """The role an address is pinned to by name: the server's lists first (they win), then the invitations."""
+    email = _norm(email)
+    if not email:
+        return None
+    return env_role(email) or invited_roles().get(email)
 
 
 def pinned_role(email):
@@ -151,7 +187,7 @@ def ensure_pinned_accounts(store, log=print):
     changed = 0
     for role, emails in ((ADMIN, admin_emails()), (CONTROLLER, police_emails()), (DRIVER, driver_emails())):
         for email in sorted(emails):
-            if explicit_role(email) != role:        # on two lists: the stronger one handles it
+            if env_role(email) != role:             # on two lists: the stronger one handles it
                 continue
             user = store.user_by_email(email)
             if user is None:
