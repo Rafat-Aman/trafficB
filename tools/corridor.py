@@ -735,7 +735,7 @@ def main(argv=None):
     s.add_argument("--mode", default="follow", choices=["follow", "overview", "camera"])
     s.add_argument("--theme", default="night", choices=["night", "day"])
     s.add_argument("--google", action="store_true", help="Google 3D background (streamed; check Google's terms for videos)")
-    s.add_argument("--gpu", action="store_true", help="let Chrome use the graphics card instead of software rendering")
+    s.add_argument("--gpu", action="store_true", help="let Chrome use the graphics card instead of software rendering (on the GTX 1650 laptop headless Chrome stalled before the first frame with it: leave it off there)")
     s.add_argument("--stall", type=float, default=180.0)
     s.set_defaults(fn=cmd_render)
     s = sub.add_parser("compare", help="each camera's real frame next to and blended with its calibrated 3D view")
