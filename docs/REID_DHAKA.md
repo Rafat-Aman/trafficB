@@ -58,6 +58,21 @@ between 18:55 and 20:45 Dhaka time.
 6. **A scoring artifact in `evaluate.plate_check`:** the Kuril → Kurmitola recall counts only direct skip links,
    so it shows 0.11. Counted by the final vehicle id, the same run's recall is 0.80. See integration step 3.
 
+## Decision (12 Dec 2026)
+
+- **In the pipeline:** each recording's mean vector removed, then whitening to 256 dimensions at half strength
+  (chosen on the team's 47 labelled non-car matches: 47/47 linked right, and plate precision Kuril → Shewra up from
+  0.77 to 0.81 with the team network), and the appearance penalty may veto a link (cap 8, twice the no-match price).
+- **Network:** fast-reid's VERI-Wild model replaced the team's after a fair test (every vehicle of all seven
+  recordings embedded by both; full galleries; same post-processing; matcher-level, 2-fold on plates): as good or
+  better on every plate-checked pair, two fewer links on the labelled non-car set and no wrong ones. Numbers:
+  docs/CORRIDOR.md "All three cameras". Research-only training data.
+- **Earlier retrieval-only numbers for VERI-Wild, DINOv2 and CLIP** in this file were measured on galleries that
+  covered only part of the vehicles (their feature files were subsets), which inflates rank-1. `tools/reid_lab.py
+  bench` now marks such results "[SUBSET gallery: not comparable]". Only the full-gallery comparison above counts.
+- **Not done:** fine-tuning on our own footage (the plan below). With VERI-Wild in place the case for it rests on the
+  non-car classes, which need more labels first.
+
 ## What the literature offers, and what fits a Dhaka corridor
 
 Source: Zhedong Zheng's list, https://github.com/layumi/Vehicle_reID-Collection, read 2026-12-11. These are the

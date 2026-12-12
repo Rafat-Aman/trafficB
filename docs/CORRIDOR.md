@@ -189,6 +189,55 @@ Also learnt: true pairs travel ~20% faster between the cameras than at them (bot
 the travel-time cost is centred on that shift; the tracker gives one vehicle two ids at once surprisingly often where
 vehicles come out from under the footbridge (merged before matching).
 
-### All three cameras
+### All three cameras (all 7 recordings, 12 Dec 2026)
 
-(Filled in after the full run.)
+Final build: all seven recordings (Kuril C002, C004, C005; Shewra C001, C003; Kurmitola 122716, 123742), the
+VERI-Wild ReID network (see below), each recording's mean vector removed and a mild whitening (256 dimensions, half
+strength) before matching, costs fitted on 485 plate-confirmed pairs.
+
+| | |
+|---|---|
+| Vehicles on this carriageway | 2,809 |
+| seen by 3 / 2 / 1 cameras | 752 / 978 / 1,079 |
+| Links between cameras | 2,482 |
+
+**Accuracy against number plates** (six digits must match; matching run without plates; costs fitted on one half of
+the timeline and scored on the other, both halves pooled):
+
+| Pair | Links that are right | Plate pairs found |
+|---|---|---|
+| Kuril → Shewra | 139 / 169 = 82% | 139 / 152 = 91% |
+| Shewra → Kurmitola | 331 / 371 = 89% | 331 / 369 = 90% |
+| Kuril → Kurmitola, one ID end to end | 150 / 204 = 74% | 150 / 193 = 78% |
+
+Untuned defaults on all pairs give similar numbers (Kuril → Shewra precision 0.82 [0.75, 0.87], recall 0.94; Shewra →
+Kurmitola 0.89 [0.86, 0.92], 0.90; Kuril → Kurmitola 0.73 [0.67, 0.78], 0.87).
+
+**Classes plates cannot check.** The team labelled 80 vehicles on `reid_lab/label.html` (47 matches, 22 "none of
+these", 11 unsure; buses, CNGs, motorbikes, one truck). The matcher linked 45 of the 47 to the vehicle the person
+picked, linked none of them to a wrong vehicle, and left 2 unlinked (a bus and a motorbike). The candidates shown came
+from the team network's ranking, so this check slightly favours that network.
+
+**Journeys** (median, with the 15th-85th percentile):
+
+| | Vehicles | Travel time | Average speed |
+|---|---|---|---|
+| Kuril → Shewra (about 550 m) | 768 | 37 s (29-53) | 46 km/h (32-58) |
+| Shewra → Kurmitola (about 370 m) | 1,514 | 27 s (22-38) | 46 km/h (33-55) |
+| Kuril → Kurmitola, Shewra missed them | 200 | 68 s (51-157) | 46 km/h (21-59) |
+
+**What this can and cannot claim.** Plate truth covers mostly cars and MPVs with readable plates; for them about four
+links in five are right between neighbouring cameras, and three in four end to end. CNGs, buses and motorbikes rest on
+80 hand-labelled vehicles, too few for a precise figure. Speeds are averages over the gap between footbridges, not spot
+speeds, and the gaps between cameras are estimated (shown see-through on the page). One afternoon, one direction, one
+road: nothing here is shown to hold for night, rain or other roads.
+
+**ReID network: VERI-Wild instead of the team's.** With every vehicle of all seven recordings embedded by both
+networks and matched the same way (`tools/reid_compare.py`, `reid_lab/compare.json`), fast-reid's public VERI-Wild
+model (R50-IBN-a, trained on Chinese city cameras) was as good or better on every plate-checked pair (Kuril → Shewra
+precision 0.83 vs 0.77, recall 0.91 vs 0.84; Shewra → Kurmitola equal at 0.89; Kuril → Kurmitola 0.74 vs 0.72, recall
+0.79 vs 0.74). On the 47 labelled non-car matches the team network linked all 47 and VERI-Wild 45, neither made a wrong
+link. The pipeline now embeds with VERI-Wild when its converted file is present (`tools/corridor.py embed --weights
+auto|veriwild|team`); the team network's vectors are kept as `reid_team.npz` next to each `reid.npz`. VERI-Wild's
+training data is licensed for research only: fine for the capstone, not for commercial use, and the website never runs
+the network (it only shows the results).

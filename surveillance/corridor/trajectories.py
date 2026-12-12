@@ -38,6 +38,11 @@ SIGMA_ACC_LAT = 0.8              # m/s^2 sideways
 JOIN_GAP_S = 4.0                 # longest blind spell bridged inside one camera
 JOIN_POS_M = 4.0                 # how far from the predicted place the next fragment may start (+ 25% of the speed)
 JOIN_LAT_M = 1.8
+# Appearance limits inside one recording, per ReID network (reid.npz "model"; cosines differ in scale between networks):
+# below "dup" two simultaneous tracks are not one vehicle (merge_duplicates); below "join" a later track is not the
+# continuation of an earlier one (join_fragments). The team's were set by hand; VERI-Wild's are carried over so the same
+# share of clearly different vehicles falls below them (tools/reid_limits.py, reid_lab/limits.json).
+COS_LIMITS = {"team": {"dup": 0.40, "join": 0.45}, "veriwild": {"dup": 0.40, "join": 0.45}}
 CLASS_GROUPS = [{"Car", "MPV", "Pickup"}, {"Bus"}, {"Truck"}, {"CNG", "Easybike", "Leguna"},
                 {"Motorbike", "Bicycle"}, {"Rickshaw", "Van", "Wheelbarrow"}, {"Bhotbhoti", "PowerTiller"},
                 {"Pedestrian"}]
@@ -134,6 +139,7 @@ def build(cache, cal_rec, cam_s, x_mid, frame_t, reid=None, info=None, log=print
     frames = sorted({f for obs in tracks.values() for f, *_ in obs})
     mapper = Mapper(cal_rec, load_stab(cache), frames)
     vec_of = {}
+    model = str(reid["model"]) if reid is not None and "model" in reid else "team"   # files from before the switch
     if reid is not None:
         for tid, v, n in zip(reid["tids"], reid["vecs"], reid["n_crops"]):
             if n > 0:
@@ -188,6 +194,7 @@ def build(cache, cal_rec, cam_s, x_mid, frame_t, reid=None, info=None, log=print
             rec.update(colour=info[str(tid)]["colour"], thumbs=info[str(tid)]["thumbs"])
         if int(tid) in vec_of:
             rec["vec"] = vec_of[int(tid)]
+            rec["reid_model"] = model
         out.append(rec)
     log(f"[trajectories] {Path(cache).name}: {len(out)} paths kept; dropped {dict(dropped)}")
     return out
@@ -197,6 +204,11 @@ def _cos(a, b):
     if a is None or b is None:
         return None
     return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-9))
+
+
+def _limit(a, b, kind):
+    """The appearance limit for two paths of one recording (both from the same network)."""
+    return COS_LIMITS.get(a.get("reid_model") or b.get("reid_model") or "team", COS_LIMITS["team"])[kind]
 
 
 DUP_MIN_OVERLAP_S = 0.2
@@ -234,7 +246,7 @@ def merge_duplicates(paths, log=print):
             dd = np.abs(np.interp(tb[m], ta, a["d"]) - np.asarray(b["d"])[m]).mean()
             sim = _cos(a.get("vec"), b.get("vec"))
             pos_m, lat_m = DUP_TWO_WHEEL if (a["cls"] in TWO_WHEEL or b["cls"] in TWO_WHEEL) else (DUP_POS_M, DUP_LAT_M)
-            if ds > pos_m or dd > lat_m or (sim is not None and sim < 0.4):
+            if ds > pos_m or dd > lat_m or (sim is not None and sim < _limit(a, b, "dup")):
                 continue
             keep = ~((tb >= a["t0"]) & (tb <= a["t1"]))
             if keep.any():
@@ -275,9 +287,10 @@ def join_fragments(paths, log=print):
             if ds > JOIN_POS_M + 0.25 * abs(va) * max(gap, 0.5) or dd > JOIN_LAT_M:
                 continue
             sim = _cos(a.get("vec"), b.get("vec"))
-            if sim is not None and sim < 0.45:
+            lim = _limit(a, b, "join")
+            if sim is not None and sim < lim:
                 continue
-            cost = ds / JOIN_POS_M + dd / JOIN_LAT_M + gap / JOIN_GAP_S - (0.0 if sim is None else 2.0 * (sim - 0.45))
+            cost = ds / JOIN_POS_M + dd / JOIN_LAT_M + gap / JOIN_GAP_S - (0.0 if sim is None else 2.0 * (sim - lim))
             cand.append((cost, id(a), id(b), a, b))
     cand.sort(key=lambda c: c[0])
     nxt, prv = {}, {}
@@ -324,6 +337,7 @@ def _merge(chain):
     if vecs:
         v = np.mean(vecs, axis=0)
         m["vec"] = v / (np.linalg.norm(v) + 1e-9)
+        m["reid_model"] = next((c["reid_model"] for c in chain if c.get("reid_model")), None)
     for k in ("colour", "thumbs"):
         for c in chain:
             if k in c:
