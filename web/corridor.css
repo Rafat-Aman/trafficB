@@ -79,6 +79,22 @@ html.ag-embedded .embed-hide { display: none; }
 .vid.off .vid-wrap { display: none; }
 .vid.off .vid-off { display: block; }
 .stats { left: auto; }
+.journeys { display: flex; flex-direction: column; gap: 8px; }
+.j-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.j-filters select { min-width: 0; width: 100%; }
+.j-filters input { grid-column: 1 / -1; font: inherit; color: var(--fg); background: var(--panel-2); border: 1px solid var(--line);
+                   border-radius: 8px; padding: 7px 10px; }
+.journeys .note { font-size: 11px; color: var(--dim); margin: 0; }
+.j-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.j-list button { width: 100%; text-align: left; padding: 7px 9px; border-radius: 10px; display: flex; flex-direction: column; gap: 3px; cursor: pointer; }
+.j-list button:hover, .j-list button.on { border-color: var(--accent, #3e8cff); }
+.j-top { display: flex; gap: 8px; align-items: baseline; font-size: 13px; }
+.j-top b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.j-top .j-time { margin-left: auto; font-variant-numeric: tabular-nums; }
+.j-plate { font-weight: 600; font-size: 12px; letter-spacing: 0.2px; }
+.j-legs { display: flex; flex-wrap: wrap; gap: 4px; font-size: 11.5px; color: var(--dim); }
+.j-legs span { padding: 1px 6px; border-radius: 6px; background: var(--line); white-space: nowrap; }
+.j-more { align-self: center; }
 .stats .chart { margin: 6px 0 14px; }
 .stats .chart h3 { font-size: 13px; margin: 0 0 4px; color: var(--dim); font-weight: 600; }
 .stats .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 12px; }

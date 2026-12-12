@@ -48,7 +48,8 @@
   const conf = (r) => (r.plate && r.plate_conf != null ? Math.round(r.plate_conf * 100) : null);
   const when = (epoch, wall, video) => epoch != null ? esc(dhaka.format(new Date(epoch * 1000)))
     : wall ? esc(wall) : video != null ? `video ${Math.floor(video / 60)}:${String(Math.round(video % 60)).padStart(2, "0")}` : "–";
-  const vehicleId = (r) => r.vehicle_ref ? (r.source === "corridor" ? "C-" : "V-") + r.vehicle_ref : r.global_id ? "G" + r.global_id : "";
+  // a corridor vehicle's number as the 3D page shows it (DV-001000); this site's own linker's ids stay G12
+  const vehicleId = (r) => r.vehicle_ref ? "DV-" + String(r.vehicle_ref).padStart(6, "0") : r.global_id ? "G" + r.global_id : "";
 
   function plateBlock(r, withPicture) {
     const c = conf(r);

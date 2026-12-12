@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Corridor 3D - Kuril to Kurmitola</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/corridor.css?v=20261211">
+  <link rel="stylesheet" href="/static/corridor.css?v=20261212">
   <script type="importmap">
   {"imports": {
     "three": "/static/vendor/three-r170/three.module.min.js",
@@ -36,6 +36,7 @@
     </div>
     <div class="toggles">
       <button id="btn-videos" title="The three real videos, in step with the 3D">Videos</button>
+      <button id="btn-journeys" title="Every vehicle followed from one footbridge to the next: find one by plate or number and ride with it">Journeys</button>
       <button id="btn-stats" title="Journey times, speeds, vehicles per minute">Stats</button>
       <button id="btn-colour" class="on" title="Colour on: each vehicle in the colour its cameras measured. Off: one grey for every vehicle, lamps still lit, as Tesla draws other road users. Brake lamps light when a vehicle's measured speed drops fast or it stands still.">Colour</button>
       <button id="btn-theme" title="Night / day look">Day</button>
@@ -65,6 +66,25 @@
     <div class="vid" data-cam="kuril"><div class="vid-label">Kuril <span></span></div><div class="vid-wrap"><video muted playsinline preload="auto"></video><canvas></canvas></div><div class="vid-off">not recording</div></div>
     <div class="vid" data-cam="shewra"><div class="vid-label">Shewra <span></span></div><div class="vid-wrap"><video muted playsinline preload="auto"></video><canvas></canvas></div><div class="vid-off">not recording</div></div>
     <div class="vid" data-cam="kurmitola"><div class="vid-label">Kurmitola <span></span></div><div class="vid-wrap"><video muted playsinline preload="auto"></video><canvas></canvas></div><div class="vid-off">not recording</div></div>
+  </aside>
+
+  <aside class="panel journeys hidden" id="journeys" aria-label="Vehicle journeys">
+    <h2>Journeys <span class="dim" id="j-count"></span></h2>
+    <div class="j-filters">
+      <input id="j-q" type="search" placeholder="Plate digits or vehicle number (DV-…)…" aria-label="Find a vehicle by plate digits or number" autocomplete="off" spellcheck="false">
+      <select id="j-route" aria-label="Which cameras saw it">
+        <option value="">Seen by two or more cameras</option>
+        <option value="kuril,shewra,kurmitola">All three: Kuril → Shewra → Kurmitola</option>
+        <option value="kuril,shewra">Kuril → Shewra only</option>
+        <option value="shewra,kurmitola">Shewra → Kurmitola only</option>
+        <option value="kuril,kurmitola">Kuril → Kurmitola (Shewra missed it)</option>
+      </select>
+      <select id="j-cls" aria-label="Class"><option value="">All classes</option></select>
+    </div>
+    <p class="note">Matched across cameras by travel time, appearance (re-ID), colour, size and plates. Times are Dhaka
+      time; a leg's time runs from one camera's last sight to the next camera's first. Choose one to ride with it.</p>
+    <ol class="j-list" id="j-list"></ol>
+    <button class="j-more hidden" id="j-more" type="button">Show more</button>
   </aside>
 
   <aside class="panel stats hidden" id="stats" aria-label="Journey statistics">
@@ -113,6 +133,6 @@
   <div class="toast hidden" id="toast" role="status"></div>
 
   <script src="/static/authgate.js?v=20261211" onerror="this.remove()"></script>
-  <script type="module" src="/static/corridor.js?v=20261211"></script>
+  <script type="module" src="/static/corridor.js?v=20261212"></script>
 </body>
 </html>

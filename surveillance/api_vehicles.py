@@ -72,7 +72,7 @@ FROM_WHERE = " FROM passed_vehicles p"
 
 _GID = re.compile(r"^g(?:id)?[:#]?(\d+)$", re.I)
 _TID = re.compile(r"^(?:#|id:|t:|track:)(\d+)$", re.I)
-_VREF = re.compile(r"^[cv]-(\d+)$", re.I)                 # an imported vehicle's id as the page shows it: C-101
+_VREF = re.compile(r"^(?:dv|c)-0*(\d+)$", re.I)           # an imported vehicle's number as the pages show it: DV-001000
 
 
 def to_epoch(value, name) -> Optional[float]:

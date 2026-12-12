@@ -378,7 +378,8 @@ class HttpTests(Scratch):
         self.assertEqual(keys[f"cam:{self.cam}"]["name"], "Farmgate")
         self.assertIn({"day": "2026-12-11", "n": 4}, f["days"])
         self.assertEqual((f["tracked_vehicles"], f["linked_vehicles"]), (3, 1))   # 3 corridor vehicles, 1 at two cameras
-        self.assertEqual(self.get("/api/passed?q=C-1")["total"], 2)       # a corridor vehicle's id, at every camera
+        self.assertEqual(self.get("/api/passed?q=DV-000001")["total"], 2)  # a corridor vehicle's number, at every camera
+        self.assertEqual(self.get("/api/passed?q=dv-1")["total"], 2)
         rows = self.get("/api/passed?place=" + "place:Kuril%20footbridge".replace(" ", "%20"))["items"]
         self.assertEqual({r["camera_name"] for r in rows}, {"Kuril footbridge"})
         self.assertEqual(self.get("/api/passed?day=2026-12-11")["total"], 4)
