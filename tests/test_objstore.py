@@ -237,6 +237,28 @@ class Backup(unittest.TestCase):
         self.assertNotIn("backup/data/uploads/job1/video.mp4", self.s3.keys())
 
 
+class PublishRecovery(unittest.TestCase):
+    def test_skip_and_recovery_after_an_interrupted_upload(self):
+        d = Path(tempfile.mkdtemp())
+        for rel, body in (("scene.json", b"{}"), ("thumbs/a.jpg", b"aa"), ("thumbs/b.jpg", b"bbb"), ("thumbs/c.jpg", b"c")):
+            (d / rel).parent.mkdir(parents=True, exist_ok=True)
+            (d / rel).write_bytes(body)
+        s3 = FakeS3()
+        # an earlier upload got as far as these two objects and never wrote its manifest
+        s3.put_object(Bucket="b", Key="corridor/view/thumbs/a.jpg", Body=b"aa")
+        s3.put_object(Bucket="b", Key="corridor/view/thumbs/c.jpg", Body=b"c")     # not wanted any more
+        n = s3.requests
+        # the skip test looks like corridor_publish's (everything under thumbs/ but a.jpg and b.jpg): folders survive it
+        skip = lambda rel: rel.startswith("thumbs/") and rel not in ("thumbs/a.jpg", "thumbs/b.jpg")   # noqa: E731
+        st = objstore.publish(s3, "b", d, "corridor/view/", skip=skip, log=lambda *a: None)
+        self.assertEqual((st["files"], st["sent"], st["deleted"]), (3, 2, 1))     # a.jpg kept, c.jpg removed
+        self.assertEqual(s3.keys("corridor/view/"), sorted(["corridor/view/" + objstore.MANIFEST, "corridor/view/scene.json",
+                                                            "corridor/view/thumbs/a.jpg", "corridor/view/thumbs/b.jpg"]))
+        self.assertNotIn("corridor/view/thumbs/c.jpg", s3.keys())
+        again = objstore.publish(s3, "b", d, "corridor/view/", skip=skip, log=lambda *a: None)
+        self.assertEqual((again["sent"], again["deleted"]), (0, 0))
+
+
 class DatabaseCopy(unittest.TestCase):
     """snapshot_db / restore_db: a consistent copy of the SQLite database in the bucket, and its way back."""
 

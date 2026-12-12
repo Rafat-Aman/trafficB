@@ -193,17 +193,40 @@ def _prefix(p):
 
 # ---------------------------------------------------------------- publish (laptop) and pull (server): one folder
 
-def publish(s3, bucket, local_dir, prefix, exclude=(), dry_run=False, log=print):
-    """Mirror `local_dir` to `prefix` in the bucket: changed files up, files gone locally deleted, then the manifest
-    (written last, so a server pulling meanwhile sees the previous complete set)."""
+def delete_keys(s3, bucket, keys):
+    """Delete `keys`, up to 1,000 per request where the store takes the S3 batch call, else one request each."""
+    keys = list(keys)
+    for i in range(0, len(keys), 1000):
+        chunk = keys[i:i + 1000]
+        try:
+            r = s3.delete_objects(Bucket=bucket, Delete={"Objects": [{"Key": k} for k in chunk], "Quiet": True})
+            if r.get("Errors"):
+                raise RuntimeError(f"{len(r['Errors'])} keys not deleted")
+        except Exception:                      # no batch call here (or refused): one at a time
+            for k in chunk:
+                s3.delete_object(Bucket=bucket, Key=k)
+
+
+def publish(s3, bucket, local_dir, prefix, exclude=(), dry_run=False, log=print, skip=None):
+    """Mirror `local_dir` to `prefix` in the bucket: changed files up, everything else under the prefix deleted, then
+    the manifest (written last, so a server pulling meanwhile sees the previous complete set). `skip(rel)` leaves a
+    file out like `exclude` does. When there is no manifest (an upload was interrupted before writing it), an object
+    already there with the same size counts as sent: the bucket cannot tell its MD5 without a request per object."""
     prefix = _prefix(prefix)
-    local = scan(local_dir, lambda rel: any(fnmatch(rel.rstrip("/"), pat) for pat in exclude))
-    old = (get_json(s3, bucket, prefix + MANIFEST) or {}).get("files", {})
+    local = scan(local_dir, lambda rel: any(fnmatch(rel.rstrip("/"), pat) for pat in exclude)
+                 or (skip is not None and not rel.endswith("/") and skip(rel)))     # skip: files only, never folders
+    manifest = get_json(s3, bucket, prefix + MANIFEST)
+    if manifest is not None:
+        old = manifest.get("files", {})
+    else:                                       # recovery: what is there, by size (listing: 1 request per 1,000 keys)
+        old = {k[len(prefix):]: {"size": v["size"]} for k, v in list_keys(s3, bucket, prefix).items()
+               if k != prefix + MANIFEST}
     files, sent, bytes_sent = {}, 0, 0
     for rel, path in local.items():
         md5, size = file_md5(path), path.stat().st_size
         files[rel] = {"size": size, "md5": md5}
-        if (old.get(rel) or {}).get("md5") == md5:
+        prev = old.get(rel) or {}
+        if prev.get("md5") == md5 or ("md5" not in prev and prev.get("size") == size):
             continue
         sent += 1
         bytes_sent += size
@@ -211,8 +234,7 @@ def publish(s3, bucket, local_dir, prefix, exclude=(), dry_run=False, log=print)
             put_file(s3, bucket, prefix + rel, path, md5)
     gone = sorted(set(old) - set(files))
     if not dry_run:
-        for rel in gone:
-            s3.delete_object(Bucket=bucket, Key=prefix + rel)
+        delete_keys(s3, bucket, [prefix + rel for rel in gone])
         s3.put_object(Bucket=bucket, Key=prefix + MANIFEST, ContentType="application/json",
                       Body=json.dumps({"generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                        "files": files}, sort_keys=True).encode())
