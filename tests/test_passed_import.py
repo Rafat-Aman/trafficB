@@ -410,6 +410,18 @@ class HttpTests(Scratch):
         missing = self.get("/api/passed?place=place:Shewra%20footbridge&q=cng")["items"][0]
         self.assertEqual(self.call("GET", f"/api/passed/{missing['id']}/thumb")[0], 404)
 
+    def test_plate_confidence_filters_and_sorts_imported_sightings(self):
+        self.load()
+        query = "day=2026-12-11&cls=car&colour=white"
+        high = self.get(f"/api/passed?{query}&confidence=plate_high")["items"]
+        self.assertEqual([(r["camera_name"], r["plate_conf"], r["class_conf"]) for r in high],
+                         [("Kuril footbridge", 0.93, None)])
+        low_first = self.get(f"/api/passed?{query}&sort=plate_confidence_low&limit=1")["items"]
+        self.assertEqual([(r["camera_name"], r["plate_conf"]) for r in low_first], [("Shewra footbridge", 0.71)])
+        status, csv = self.call("GET", f"/api/passed/export.csv?{query}&confidence=plate_high")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(csv.decode("utf-8-sig").splitlines()), 2)
+
     def test_csv_carries_place_and_vehicle(self):
         self.load()
         status, body = self.call("GET", "/api/passed/export.csv?place=place:Kuril%20footbridge")

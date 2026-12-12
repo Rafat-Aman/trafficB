@@ -6,7 +6,7 @@
   <title>Passed vehicles - Traffic Surveillance</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/app.css?v=20261212">
-  <link rel="stylesheet" href="/static/vehicles.css?v=20261212">
+  <link rel="stylesheet" href="/static/vehicles.css?v=20261213">
 </head>
 <body class="vehicles-page">
   <header class="v-top">
@@ -28,9 +28,49 @@
       </form>
       <div class="v-pickers">
         <label>Place <select id="place"><option value="">All places</option></select></label>
-        <label>Class <select id="cls"><option value="">All classes</option></select></label>
+        <label>Vehicle type <select id="cls"><option value="">All vehicles</option></select></label>
         <label>Date (Dhaka) <select id="day"><option value="">Any day</option></select></label>
         <label class="hidden" id="run-wrap">Analysis <select id="run"><option value="">Latest analysis</option></select></label>
+        <label>Colour <select id="colour"><option value="">All colours</option></select></label>
+        <label>Confidence
+          <select id="confidence">
+            <option value="">Any confidence</option>
+            <optgroup label="Number plate">
+              <option value="plate_high">High plate (90%+)</option>
+              <option value="plate_medium">Medium plate (70–89%)</option>
+              <option value="plate_low">Low plate (below 70%)</option>
+              <option value="plate_unknown">Unknown plate score</option>
+            </optgroup>
+            <optgroup label="Vehicle class">
+              <option value="high">High class (90%+)</option>
+              <option value="medium">Medium class (70–89%)</option>
+              <option value="low">Low class (below 70%)</option>
+              <option value="unknown">Unknown class score</option>
+            </optgroup>
+          </select>
+        </label>
+        <label>Sort by
+          <select id="sort">
+            <optgroup label="Time">
+              <option value="first_newest">First seen, newest</option>
+              <option value="first_oldest">First seen, oldest</option>
+              <option value="last_newest">Last seen, newest</option>
+              <option value="last_oldest">Last seen, oldest</option>
+            </optgroup>
+            <optgroup label="Confidence">
+              <option value="plate_confidence_high">Highest plate confidence</option>
+              <option value="plate_confidence_low">Lowest plate confidence</option>
+              <option value="confidence_high">Highest class confidence</option>
+              <option value="confidence_low">Lowest class confidence</option>
+            </optgroup>
+            <optgroup label="Vehicle and place">
+              <option value="class">Vehicle type, A–Z</option>
+              <option value="colour">Colour, A–Z</option>
+              <option value="place">Place, A–Z</option>
+              <option value="vehicle">Track number, lowest</option>
+            </optgroup>
+          </select>
+        </label>
       </div>
       <p class="muted small v-tip" id="q-tip">Digits find a plate in either script (৩৪৫৬ = 3456). A word such as <b>bus</b> or <b>red</b>
         narrows by class or colour; <b>DV-1000</b> finds corridor vehicle 1000 at every footbridge.</p>
@@ -48,7 +88,7 @@
     <section class="v-cols">
       <div class="card flush v-list-card">
         <table class="list v-table" id="table" aria-label="Passed vehicles">
-          <thead><tr><th>Photo</th><th>Number plate (OCR)</th><th>Vehicle</th><th>Seen (Dhaka time)</th><th>Place</th><th>Same vehicle</th></tr></thead>
+          <thead><tr><th>Photo</th><th>Number plate (OCR)</th><th>Vehicle</th><th id="seen-heading">First seen (Dhaka time)</th><th>Place</th><th>Same vehicle</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="v-pager"><button class="btn small" id="prev" type="button">Previous</button>
@@ -80,6 +120,6 @@
   <div id="toast" class="v-toast hidden" role="status"></div>
   <script src="/static/authgate.js?v=20261212"></script>
   <script src="/static/session.js?v=20261212"></script>
-  <script src="/static/vehicles.js?v=20261212"></script>
+  <script src="/static/vehicles.js?v=20261213"></script>
 </body>
 </html>

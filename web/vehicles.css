@@ -22,7 +22,7 @@ body.vehicles-page { min-height: 100vh; }
 .v-foot p { margin: 0; flex: 1 1 260px; }
 .v-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .v-cols.open { grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); }
-.v-list-card { overflow-x: auto; }
+.card.v-list-card { overflow-x: auto; }
 .v-table { font-size: 13px; }
 .v-table td { vertical-align: top; }
 .v-table img.th, .v-table .th { width: 84px; height: 63px; object-fit: cover; border-radius: 6px; background: var(--surface-3); display: block; }
@@ -94,7 +94,9 @@ a.gid, a.vref { cursor: pointer; text-decoration: underline; font-weight: 600; }
   .v-table, .v-table tbody, .v-table tr, .v-table td { display: block; width: 100%; }
   .v-table tr { display: grid; grid-template-columns: 88px 1fr; gap: 3px 10px; padding: 10px; border-bottom: 1px solid var(--border); }
   .v-table td { padding: 0 !important; border: 0 !important; }
-  .v-table td.c-photo { grid-row: span 5; }
+  .v-table td.c-photo { grid-area: 1 / 1 / span 5; }
+  .v-table td:not(.c-photo, .v-empty) { grid-column: 2; }
+  .v-table td.num { white-space: normal; }
   .v-table td.c-plate { min-width: 0; }
   .v-table td[data-label]:not(.c-plate)::before { content: attr(data-label) ": "; color: var(--text-muted); font-size: 11px; }
   .v-table td.c-photo::before { content: none; }

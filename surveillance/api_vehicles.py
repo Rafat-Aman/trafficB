@@ -14,7 +14,7 @@ everything here is under /api/passed.
     GET  /api/passed/cameras             cameras with how many passed vehicles each has
     GET  /api/passed/runs?camera_id=     the runs of one camera that have records, newest first
     GET  /api/passed                     the list. camera_id, run_id (default: the camera's newest run; "all" for every
-                                         run), q (free text), plate, cls, colour, gid, since, until, status, limit, offset
+                                         run), q, plate, cls, colour, gid, since, until, status, confidence, sort, limit, offset
     GET  /api/passed/export.csv          the same filter, streamed as CSV (audited)
     GET  /api/passed/find                across the network by gid / plate / colour / cls / q, each with where it was last seen
     GET  /api/passed/{id}                one vehicle: the record, its sighting and its journey if linked
@@ -73,6 +73,13 @@ FROM_WHERE = " FROM passed_vehicles p"
 _GID = re.compile(r"^g(?:id)?[:#]?(\d+)$", re.I)
 _TID = re.compile(r"^(?:#|id:|t:|track:)(\d+)$", re.I)
 _VREF = re.compile(r"^(?:dv|c)-0*(\d+)$", re.I)           # an imported vehicle's number as the pages show it: DV-001000
+PLATE_CONFIDENCE = "CASE WHEN p.plate_status != 'no plate seen' THEN p.plate_conf END"
+CONFIDENCE_FILTERS = {
+    "high": ("{score} >= ?", (0.9,)),
+    "medium": ("{score} >= ? AND {score} < ?", (0.7, 0.9)),
+    "low": ("{score} < ?", (0.7,)),
+    "unknown": ("{score} IS NULL", ()),
+}
 
 
 def to_epoch(value, name) -> Optional[float]:
@@ -103,7 +110,8 @@ def like(text: str) -> str:
 
 
 def build_filter(store, *, camera_id=None, run_id=None, q=None, plate=None, cls=None, colour=None, gid=None,
-                 since=None, until=None, status=None, newest_run=True, place=None, day=None, source=None) -> tuple:
+                 since=None, until=None, status=None, newest_run=True, place=None, day=None, source=None,
+                 confidence=None) -> tuple:
     """(where sql, args, resolved run id). Every part is a bound parameter; nothing typed by a user reaches the SQL."""
     where, args = [], []
     run = None
@@ -154,6 +162,14 @@ def build_filter(store, *, camera_id=None, run_id=None, q=None, plate=None, cls=
     if status:
         where.append("p.plate_status=?")
         args.append(status)
+    if confidence:
+        level = confidence.removeprefix("plate_")
+        if level not in CONFIDENCE_FILTERS:
+            raise HTTPException(400, "Unknown confidence filter")
+        score = PLATE_CONFIDENCE if confidence.startswith("plate_") else "p.class_conf"
+        clause, values = CONFIDENCE_FILTERS[level]
+        where.append(clause.format(score=score))
+        args.extend(values)
     if gid not in (None, ""):
         where.append(f"(p.camera_id, p.run_id, p.track_id) IN (SELECT t.camera_id, t.run_id, t.track_id FROM tracklets t"
                      " WHERE t.global_id=?)")
@@ -199,7 +215,33 @@ def _int(v, name):
         raise HTTPException(400, f"{name} must be a number") from None
 
 
-ORDER = " ORDER BY COALESCE(p.first_epoch, p.created_at) DESC, p.id DESC"
+FIRST_SEEN = "COALESCE(p.first_epoch, p.created_at)"
+ORDER = f" ORDER BY {FIRST_SEEN} DESC, p.id DESC"
+TIME_SORTS = {
+    "first_newest": ("first", "DESC"), "first_oldest": ("first", "ASC"),
+    "last_newest": ("last", "DESC"), "last_oldest": ("last", "ASC"),
+}
+OTHER_SORTS = {
+    "confidence_high": "p.class_conf DESC NULLS LAST",
+    "confidence_low": "p.class_conf ASC NULLS LAST",
+    "plate_confidence_high": f"{PLATE_CONFIDENCE} DESC NULLS LAST",
+    "plate_confidence_low": f"{PLATE_CONFIDENCE} ASC NULLS LAST",
+    "class": "p.cls COLLATE NOCASE",
+    "colour": "p.colour COLLATE NOCASE",
+    "place": "COALESCE(c.name, p.place) COLLATE NOCASE",
+    "vehicle": "p.track_id",
+}
+
+
+def list_order(sort, run):
+    if sort in TIME_SORTS:
+        stamp, direction = TIME_SORTS[sort]
+        # Video offsets share a clock within one analysis. Across analyses, use wall time or recording time.
+        video = f"p.{stamp}_video_t, " if run is not None else ""
+        return f" ORDER BY COALESCE(p.{stamp}_epoch, {video}p.created_at) {direction}, p.id {direction}"
+    if sort in OTHER_SORTS:
+        return f" ORDER BY {OTHER_SORTS[sort]}, {FIRST_SEEN} DESC, p.id DESC"
+    raise HTTPException(400, "Unknown vehicle sort")
 
 
 def public(row: dict) -> dict:
@@ -273,10 +315,10 @@ def make_router(store, current_user, require, controller: str = "controller", ad
             " WHERE p.camera_id=? GROUP BY p.run_id ORDER BY p.run_id DESC LIMIT 100", (camera_id,))}
 
     def filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, newest_run=True, place=None,
-                day=None, source=None):
+                day=None, source=None, confidence=None):
         return build_filter(store, camera_id=camera_id, run_id=run_id, q=q, plate=plate, cls=cls, colour=colour,
                             gid=gid, since=since, until=until, status=status, newest_run=newest_run, place=place,
-                            day=day, source=source)
+                            day=day, source=source, confidence=confidence)
 
     @router.get("/api/passed/facets")
     def facets(user=Depends(staff)):
@@ -293,13 +335,15 @@ def make_router(store, current_user, require, controller: str = "controller", ad
                            "location": r["camera_location"] or "", "source": r["source"] or pv.CAMERA,
                            "vehicles": r["vehicles"], "first": r["first"], "last": r["last"]})
         classes = store.q("SELECT cls, COUNT(*) AS n FROM passed_vehicles WHERE cls != '' GROUP BY cls ORDER BY n DESC")
+        colours = store.q("SELECT DISTINCT colour FROM passed_vehicles WHERE colour != '' ORDER BY colour")
         days = store.q("SELECT date(first_epoch + 21600, 'unixepoch') AS day, COUNT(*) AS n FROM passed_vehicles"
                        " WHERE first_epoch IS NOT NULL GROUP BY day ORDER BY day DESC")
         total = store.q("SELECT COUNT(*) AS n, SUM(plate_status IN ('read', 'partial', 'conflict')) AS plates"
                         " FROM passed_vehicles")[0]
         refs = store.q("SELECT COUNT(*) AS vehicles, SUM(n > 1) AS linked FROM (SELECT COUNT(*) AS n FROM passed_vehicles"
                        " WHERE vehicle_ref != '' GROUP BY dataset, vehicle_ref)")[0]
-        return {"places": places, "classes": classes, "days": days, "total": total["n"], "plates_read": total["plates"] or 0,
+        return {"places": places, "classes": classes, "colours": [r["colour"] for r in colours], "days": days,
+                "total": total["n"], "plates_read": total["plates"] or 0,
                 "tracked_vehicles": refs["vehicles"] or 0, "linked_vehicles": refs["linked"] or 0,
                 "retention_days": pv.retention_days()}
 
@@ -345,15 +389,17 @@ def make_router(store, current_user, require, controller: str = "controller", ad
                 plate: Optional[str] = None, cls: Optional[str] = None, colour: Optional[str] = None,
                 gid: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,
                 status: Optional[str] = None, place: Optional[str] = None, day: Optional[str] = None,
-                source: Optional[str] = None, limit: int = Query(100, ge=1, le=MAX_LIMIT),
+                source: Optional[str] = None, confidence: Optional[str] = None, sort: Optional[str] = None,
+                limit: int = Query(100, ge=1, le=MAX_LIMIT),
                 offset: int = Query(0, ge=0), user=Depends(staff)):
         where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, place=place,
-                                   day=day, source=source)
+                                   day=day, source=source, confidence=confidence)
+        order = list_order(sort, run) if sort else ORDER
         total = store.q("SELECT COUNT(*) AS n" + FROM_WHERE + where, args)[0]["n"]
-        rows = store.q(BASE + where + ORDER + " LIMIT ? OFFSET ?", (*args, limit, offset))
+        rows = store.q(BASE + where + order + " LIMIT ? OFFSET ?", (*args, limit, offset))
         # how the plates of this selection came out, ignoring a status filter so the chips stay clickable
         w2, a2, _ = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, None, place=place, day=day,
-                            source=source)
+                            source=source, confidence=confidence)
         counts = {r["plate_status"]: r["n"] for r in store.q(
             "SELECT plate_status, COUNT(*) AS n" + FROM_WHERE + w2 + " GROUP BY plate_status", a2)}
         return {"items": [public(r) for r in rows], "total": total, "limit": limit, "offset": offset,
@@ -364,9 +410,9 @@ def make_router(store, current_user, require, controller: str = "controller", ad
                plate: Optional[str] = None, cls: Optional[str] = None, colour: Optional[str] = None,
                gid: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,
                status: Optional[str] = None, place: Optional[str] = None, day: Optional[str] = None,
-               source: Optional[str] = None, user=Depends(staff)):
+               source: Optional[str] = None, confidence: Optional[str] = None, user=Depends(staff)):
         where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, place=place,
-                                   day=day, source=source)
+                                   day=day, source=source, confidence=confidence)
         store.audit(user, "passed.export", "passed_vehicles", "", f"camera {camera_id} place {place!r} run {run} "
                     f"day {day!r} q={q!r} plate={plate!r}", user.get("address", ""))
 

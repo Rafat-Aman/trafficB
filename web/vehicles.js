@@ -2,14 +2,16 @@
    at one place: its photo, its number plate as the OCR read it there (with the reading's confidence), when (Dhaka
    time), where, its class and colour. Rows come from this site's own cameras (surveillance/passed.py) and from
    results processed elsewhere and imported (surveillance/passed_import.py): the three-camera corridor and the field
-   tests. Search by plate digits; filter by place, class and day; one page of 50 at a time.
+   tests. Search, filter and sort sightings across the full list, one page of 50 at a time.
    Staff only; the server refuses drivers. All server text goes in through esc(). */
 (() => {
   "use strict";
   const $ = (s) => document.querySelector(s);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const PAGE = 50;
-  const S = { q: "", place: "", cls: "", day: "", run: "", status: "", offset: 0, total: 0, items: [], sel: null, facets: null, me: null };
+  const S = { q: "", place: "", cls: "", day: "", run: "", status: "", colour: "", confidence: "", sort: "first_newest",
+              offset: 0, total: 0, items: [], sel: null, facets: null, me: null };
+  let loadVersion = 0;
   const SWATCH = { white: "#f4f4f4", silver: "#c4c7cc", grey: "#8a8d93", black: "#1a1a1a", red: "#d33", orange: "#ee8a1c",
                    yellow: "#f0d020", green: "#2f9e44", blue: "#2f6fdb", purple: "#8450c8", brown: "#7a4a24", mixed: "linear-gradient(90deg,#d33,#2f9e44,#2f6fdb)" };
   // How each plate result reads on the page, and what it means.
@@ -45,7 +47,8 @@
   const tagClass = (s) => (s || "").startsWith("skipped") ? "skipped" : (s || "").replace(/\W+/g, "-");
   const statusLabel = (s) => (STATUS[s] || [s || "–"])[0];
   const colour = (c) => c ? `<span class="sw" style="background:${SWATCH[c] || "transparent"}"></span>${esc(c)}` : "";
-  const conf = (r) => (r.plate && r.plate_conf != null ? Math.round(r.plate_conf * 100) : null);
+  const percent = (n) => Math.floor((n + Number.EPSILON) * 100);
+  const conf = (r) => r.plate_conf != null && r.plate_status !== "no plate seen" ? percent(r.plate_conf) : null;
   const when = (epoch, wall, video) => epoch != null ? esc(dhaka.format(new Date(epoch * 1000)))
     : wall ? esc(wall) : video != null ? `video ${Math.floor(video / 60)}:${String(Math.round(video % 60)).padStart(2, "0")}` : "–";
   // a corridor vehicle's number as the 3D page shows it (DV-001000); this site's own linker's ids stay G12
@@ -86,42 +89,62 @@
       .forEach((p) => { (groups[p.source] = groups[p.source] || []).push(p); });
     $("#place").innerHTML = '<option value="">All places</option>' + Object.entries(groups).map(([src, ps]) =>
       `<optgroup label="${esc(SOURCE[src] || src)}">${ps.map((p) => `<option value="${esc(p.key)}">${esc(p.name)} (${num(p.vehicles)})</option>`).join("")}</optgroup>`).join("");
-    $("#cls").innerHTML = '<option value="">All classes</option>' + f.classes.map((c) => `<option value="${esc(c.cls)}">${esc(c.cls)} (${num(c.n)})</option>`).join("");
+    $("#cls").innerHTML = '<option value="">All vehicles</option>' + f.classes.map((c) => `<option value="${esc(c.cls)}">${esc(c.cls)} (${num(c.n)})</option>`).join("");
     $("#day").innerHTML = '<option value="">Any day</option>' + f.days.map((d) => `<option value="${esc(d.day)}">${esc(dhakaDay.format(new Date(d.day + "T12:00:00+06:00")))} (${num(d.n)})</option>`).join("");
+    $("#colour").innerHTML = '<option value="">All colours</option>' +
+      f.colours.map((c) => `<option value="${esc(c)}">${esc(c[0].toUpperCase() + c.slice(1))}</option>`).join("");
     $("#place").value = S.place; $("#cls").value = S.cls; $("#day").value = S.day;
+    $("#colour").value = S.colour;
     const places = f.places.length;
     $("#summary").textContent = f.total ? `${num(f.total)} sightings at ${places} place${places === 1 ? "" : "s"} · ${num(f.plates_read)} plate readings` +
       (f.linked_vehicles ? ` · ${num(f.linked_vehicles)} vehicles followed from one footbridge to the next` : "") : "";
   }
   async function loadRuns() {
-    const cam = S.place.startsWith("cam:") ? S.place.slice(4) : "";
+    const place = S.place, cam = place.startsWith("cam:") ? place.slice(4) : "";
+    const select = $("#run");
     $("#run-wrap").classList.toggle("hidden", !cam);
     if (!cam) { S.run = ""; return; }
+    select.innerHTML = '<option value="">Latest analysis</option>';
+    select.disabled = true;
     const d = await api("/api/passed/runs?" + qs({ camera_id: cam }));
-    $("#run").innerHTML = '<option value="">Latest analysis</option><option value="all">All analyses</option>' +
+    if (S.place !== place) return;
+    select.innerHTML = '<option value="">Latest analysis</option><option value="all">All analyses</option>' +
       d.items.map((r) => `<option value="${esc(r.run_id)}">Analysis ${esc(r.run_id)} · ${esc(r.vehicles)} vehicles${r.first_seen ? " · " + esc(r.first_seen) : ""}</option>`).join("");
-    $("#run").value = S.run;
+    select.value = S.run;
+    select.disabled = false;
   }
-  const params = (extra = {}) => ({ q: S.q, place: S.place, cls: S.cls, day: S.day, run_id: S.run, status: S.status, ...extra });
+  const params = () => ({ q: S.q, place: S.place, cls: S.cls, day: S.day, run_id: S.run, status: S.status,
+                           colour: S.colour, confidence: S.confidence });
 
   // ---------------------------------------------------------------- the list
   async function load() {
+    const version = ++loadVersion, filters = params();
+    $("#csv").href = "/api/passed/export.csv?" + qs(filters);
     $("#note").textContent = "Loading…";
+    $("#prev").disabled = $("#next").disabled = true;
     try {
-      const d = await api("/api/passed?" + qs(params({ limit: PAGE, offset: S.offset })));
+      const d = await api("/api/passed?" + qs({ ...filters, sort: S.sort, limit: PAGE, offset: S.offset }));
+      if (version !== loadVersion) return;
       S.items = d.items; S.total = d.total;
+      if (S.sel !== null && !S.items.some((r) => r.id === S.sel)) closeDetail();
       render(d);
-    } catch (e) { $("#note").innerHTML = `<span class="err">Could not load the list: ${esc(e.message)}. Try again, or reload the page.</span>`; }
-    $("#csv").href = "/api/passed/export.csv?" + qs(params());
+    } catch (e) {
+      if (version === loadVersion) $("#note").innerHTML = `<span class="err">Could not load the list: ${esc(e.message)}. Try again, or reload the page.</span>`;
+    }
   }
 
   function render(d) {
-    const filtered = S.q || S.place || S.cls || S.day || S.status;
+    const filtered = Object.values(params()).some(Boolean);
+    const seenKey = S.sort.startsWith("last_") ? "last" : "first";
+    const seenLabel = seenKey === "last" ? "Last seen" : "First seen";
+    $("#seen-heading").textContent = `${seenLabel} (Dhaka time)`;
     $("#rows").innerHTML = S.items.map((r) => `<tr data-id="${esc(r.id)}" class="${S.sel === r.id ? "sel" : ""}" tabindex="0" aria-label="${esc((r.plate || r.cls || "Vehicle") + ", " + (r.camera_name || ""))}">
       <td class="c-photo">${photo(r)}</td>
       <td class="c-plate" data-label="Plate">${plateBlock(r, r.source !== "fieldtest")}</td>
-      <td data-label="Vehicle"><b>${esc(r.cls || "–")}</b><div class="small">${colour(r.colour)}${r.speed_kmh != null ? `${r.colour ? " · " : ""}${Math.round(r.speed_kmh)} km/h` : ""}</div></td>
-      <td class="num" data-label="Seen">${when(r.first_epoch, r.first_wall, r.first_video_t)}</td>
+      <td data-label="Vehicle"><b>${esc(r.cls || "–")}</b><div class="small">${colour(r.colour)}${r.speed_kmh != null ? `${r.colour ? " · " : ""}${Math.round(r.speed_kmh)} km/h` : ""}</div>
+        ${r.class_conf != null ? `<div class="muted small">${percent(r.class_conf)}% class confidence</div>` : ""}
+        ${S.sort === "vehicle" ? `<div class="muted small">Track ${esc(r.track_id)}</div>` : ""}</td>
+      <td class="num" data-label="${seenLabel}">${when(r[`${seenKey}_epoch`], r[`${seenKey}_wall`], r[`${seenKey}_video_t`])}</td>
       <td data-label="Place">${placeCell(r)}</td>
       <td data-label="Same vehicle">${sameCell(r)}</td></tr>`).join("") ||
       `<tr><td colspan="6" class="muted v-empty">${filtered
@@ -159,8 +182,9 @@
         ${pics ? `<div class="v-detail-pics">${pics}</div>` : ""}
         <table class="kv"><tbody>
           <tr><th>Plate (OCR)</th><td>${r.plate ? esc(r.plate) : "–"}<div class="small muted">${esc(statusLabel(r.plate_status))}: ${esc((STATUS[r.plate_status] || [])[1] || "")}</div></td></tr>
-          ${c !== null ? `<tr><th>Confidence</th><td><span class="cbar" aria-hidden="true"><i style="width:${c}%"></i></span> ${c}%${r.plate_px ? `<span class="muted small"> · plate ${esc(r.plate_px)} px wide</span>` : ""}</td></tr>` : ""}
+          ${c !== null ? `<tr><th>OCR confidence</th><td><span class="cbar" aria-hidden="true"><i style="width:${c}%"></i></span> ${c}%${r.plate_px ? `<span class="muted small"> · plate ${esc(r.plate_px)} px wide</span>` : ""}</td></tr>` : ""}
           <tr><th>Class / colour</th><td>${esc(r.cls || "–")}${r.colour ? " · " + colour(r.colour) : ""}${r.look_vlm ? ` · ${esc(r.look_vlm)}` : ""}</td></tr>
+          <tr><th>Class confidence</th><td>${r.class_conf == null ? "Unknown" : `${percent(r.class_conf)}% of tracked frames agreed`}</td></tr>
           <tr><th>Seen</th><td>${when(r.first_epoch, r.first_wall, r.first_video_t)}${span !== null ? `<span class="muted small"> · in view ${span} s</span>` : ""}</td></tr>
           ${r.speed_kmh != null ? `<tr><th>Speed there</th><td>${Math.round(r.speed_kmh)} km/h</td></tr>` : ""}
           <tr><th>Place</th><td>${esc(r.camera_name || "–")}${r.camera_location ? " · " + esc(r.camera_location) : ""}</td></tr>
@@ -267,14 +291,18 @@
 
   // ---------------------------------------------------------------- wiring
   const refilter = () => { S.offset = 0; closeDetail(); load(); };
-  $("#place").onchange = async (e) => { S.place = e.target.value; S.run = ""; try { await loadRuns(); } catch (err) { /* list still loads */ } refilter(); };
-  $("#cls").onchange = (e) => { S.cls = e.target.value; refilter(); };
-  $("#day").onchange = (e) => { S.day = e.target.value; refilter(); };
-  $("#run").onchange = (e) => { S.run = e.target.value; refilter(); };
+  $("#place").onchange = (e) => {
+    S.place = e.target.value; S.run = "";
+    loadRuns().catch(() => toast("Could not load the analyses for this camera."));
+    refilter();
+  };
+  for (const key of ["cls", "day", "run", "colour", "confidence", "sort"]) {
+    $(`#${key}`).onchange = (e) => { S[key] = e.target.value; refilter(); };
+  }
   $("#search").onsubmit = (e) => { e.preventDefault(); S.q = $("#q").value.trim(); refilter(); };
   $("#reset").onclick = () => {
-    Object.assign(S, { q: "", place: "", cls: "", day: "", run: "", status: "" });
-    $("#q").value = ""; $("#place").value = ""; $("#cls").value = ""; $("#day").value = "";
+    for (const key of ["q", "place", "cls", "day", "run", "colour", "confidence"]) S[key] = $(`#${key}`).value = "";
+    S.status = "";
     $("#run-wrap").classList.add("hidden");
     refilter();
   };
