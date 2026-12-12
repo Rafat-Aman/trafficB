@@ -365,7 +365,7 @@
     $(".content").classList.toggle("embed", EMBEDDED.has(name));
     document.body.dataset.page = name;
     $$("#nav a").forEach((a) => {
-      const on = a.dataset.route === (name === "camera" ? "cameras" : name);
+      const on = a.dataset.route === (name === "camera" || name === "map" ? "cameras" : name);   // the map opens from Cameras
       a.classList.toggle("active", on);
       if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     });
@@ -380,7 +380,7 @@
       else if (name === "camera") await pageCamera(main, +parts[1]);
       else if (name === "review") await pageReview(main, parts[1] ? +parts[1] : null);
       else if (name === "disputes") await pageDisputes(main, parts[1] ? +parts[1] : null);
-      else if (name === "vehicles") await pageVehicles(main, parts[1] ? +parts[1] : null);
+      else if (name === "vehicles") { location.replace(parts[1] ? `#/cameras?journey=${+parts[1]}` : "#/cameras"); return; }
       else if (name === "admin") await pageAdmin(main);
       else if (name === "stats") await pageStats(main);
       else main.innerHTML = `<div class="empty">This page does not exist. <a href="#/">Go to the dashboard</a></div>`;
@@ -553,14 +553,14 @@
     const opts = location.hash.split("?")[1];
     const f = document.createElement("iframe");
     f.className = "embed-frame";
-    f.title = $(`#nav a[data-route="${name}"]`)?.textContent.trim() || name;
+    f.title = $(`#nav a[data-route="${name}"]`)?.textContent.trim() || { map: "Camera map" }[name] || name;
     f.src = "/" + name + (opts ? "?" + opts : "");
     main.append(f);
   }
 
   // Signed out, every page of the dashboard is its heading and a sign-in prompt: no request is made for its data.
   const PAGE_TITLE = { dashboard: "Control room", cameras: "Cameras", camera: "Camera", review: "Review", disputes: "Disputes",
-                       vehicles: "Vehicle journeys", admin: "Accounts", stats: "Statistics" };
+                       admin: "Accounts", stats: "Statistics" };
   function signedOutPage(main, name) {
     main.innerHTML = `<div class="page-head"><div><h1>${esc(PAGE_TITLE[name] || "Traffic Surveillance")}</h1></div></div><div id="locked"></div>`;
     AuthGate.prompt($("#locked"), "Sign in as traffic police or staff to see this page. Cases, number plates and evidence are shown only to signed-in staff.");
@@ -956,7 +956,8 @@
     const cams = await api("/api/cameras");
     main.innerHTML = `
       <div class="page-head"><div><h1>Cameras</h1><p>${gpuMode() ? "Every video sent to the GPU service is a camera position of its own. Send a new video from the Dashboard." : "Each camera position has its own road zones. Recorded videos are analysed completely; live cameras in real time."}</p></div>
-        <span class="spacer"></span>${gpuMode() ? `<a class="btn primary" href="#/">${ICON.plus}Analyse a video (GPU)</a>` : isAdmin() ? `<button class="btn primary" id="add">${ICON.plus}Add camera</button>` : ""}</div>
+        <span class="spacer"></span><a class="btn" href="#/map" title="Where each camera stands, which way it looks, the links between cameras and the map settings">${ICON.pin}Map, placement &amp; links</a>
+        ${gpuMode() ? `<a class="btn primary" href="#/">${ICON.plus}Analyse a video (GPU)</a>` : isAdmin() ? `<button class="btn primary" id="add">${ICON.plus}Add camera</button>` : ""}</div>
       <div class="card flush">${cams.length ? `<table class="list"><tr><th>Camera</th><th>Source</th><th>Zones</th><th>Status</th><th>Violations</th><th></th></tr>
         ${cams.map((c) => `<tr>
           <td><a href="#/camera/${c.id}"><b>${esc(c.name)}</b></a><div class="small muted">${esc(c.location || "No location set")}</div></td>
@@ -967,8 +968,13 @@
           <td><div class="row" style="justify-content:flex-end"><span class="row" data-cam-btns="${c.id}">${camButtons(c, c.status)}</span>
             ${isAdmin() ? `<button class="btn small ghost" data-edit="${c.id}" title="Rename / edit camera position">${ICON.edit}Edit</button>
             <button class="btn small ghost danger" data-del="${c.id}" title="Delete camera" aria-label="Delete camera ${esc(c.name)}">${ICON.trash}</button>` : ""}</div></td></tr>`).join("")}</table>`
-        : `<div class="empty">${ICON.cam}<br>No cameras yet. Add a recorded video or a live phone camera to begin.</div>`}</div>`;
+        : `<div class="empty">${ICON.cam}<br>No cameras yet. Add a recorded video or a live phone camera to begin.</div>`}</div>
+      <section id="cam-linker" aria-label="Vehicles across these cameras"></section>`;
     if ($("#add")) $("#add").onclick = () => addCameraModal();
+    // the same vehicle on several of this server's cameras (analysed here, not on the GPU service: its runs leave no
+    // tracklets). The corridor's own journeys are in the 3D corridor's Journeys panel.
+    const journey = (location.hash.split("?")[1] || "").match(/(?:^|&)journey=(\d+)/);
+    if (!gpuMode() || journey) await linkerSection($("#cam-linker"), journey ? +journey[1] : null);
     bindCamButtons(main);
     main.addEventListener("click", async (e) => {
       const ed = e.target.closest("[data-edit]");
@@ -2096,12 +2102,12 @@
     await load();
   }
 
-  async function pageVehicles(root, selected) {
+  async function linkerSection(root, selected) {
     const fmtTime = (t) => t ? new Date(t * 1000).toLocaleString() : "-";
-    root.innerHTML = `<div class="row page-head"><h1>Vehicles across cameras</h1><span class="spacer"></span>
+    root.innerHTML = `<div class="row sec-head linker-head"><h2>Vehicles across these cameras</h2><span class="spacer"></span>
         <span class="small muted" id="v-routes"></span>
-        ${isAdmin() ? `<button class="btn" id="v-add">${ICON.plus}Add camera views</button>` : ""}
-        <button class="btn primary" id="v-link">${ICON.auto}Match vehicles across cameras</button></div>
+        ${isAdmin() && !gpuMode() ? `<button class="btn" id="v-add">${ICON.plus}Add camera views</button>` : ""}
+        ${gpuMode() ? "" : `<button class="btn primary" id="v-link">${ICON.auto}Match vehicles across cameras</button>`}</div>
       <div class="card" id="v-upload" hidden>
         <div class="card-head"><h2>Several views of one place</h2><span class="spacer"></span>
           <button class="btn small" id="v-cancel">${ICON.cross}Close</button></div>
@@ -2149,7 +2155,8 @@
       if (!r.items.length) {
         body.innerHTML = `<div class="card empty">No vehicle has been matched across cameras yet.<br>
           <span class="small muted">${r.tracklets} vehicle pass(es) recorded. Analyse at least two cameras,
-          then press <b>Match vehicles across cameras</b>.</span></div>`;
+          then press <b>Match vehicles across cameras</b>.</span></div><div id="v-journey"></div>`;
+        if (selected) showJourney(selected);
         return;
       }
       body.innerHTML = `<div class="card"><table class="kv wide"><tr><th>Vehicle</th><th>Class</th>
@@ -2158,7 +2165,7 @@
           <td>${esc((v.classes || "").split(",")[0])}</td><td>${v.cameras}</td><td>${v.passes}</td>
           <td class="small">${esc(fmtTime(v.first_seen))}</td><td class="small">${esc(fmtTime(v.last_seen))}</td></tr>`).join("")}
         </table></div><div id="v-journey"></div>`;
-      $$(".vrow").forEach((el) => el.onclick = () => go(`#/vehicles/${el.dataset.gid}`));
+      $$(".vrow").forEach((el) => el.onclick = () => showJourney(+el.dataset.gid));
       if (selected) showJourney(selected);
     }
 
@@ -2176,6 +2183,7 @@
     }
 
     if ($("#v-add")) $("#v-add").onclick = () => { $("#v-upload").hidden = !$("#v-upload").hidden; };
+    if (!$("#v-link")) { await load(); return; }                    // GPU service: only the journey asked for
     $("#v-cancel").onclick = () => { $("#v-upload").hidden = true; };
     $("#v-files").onchange = () => {
       const f = [...($("#v-files").files || [])];

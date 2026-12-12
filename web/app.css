@@ -662,3 +662,7 @@ table.kv.invite-table td:nth-child(4) { white-space: nowrap; }
 .other-signin[open] summary { margin-bottom: 12px; }
 .other-signin h3 { font-size: 14px; margin-bottom: 8px; }
 @media (max-width: 760px) { .invites .invite-form { grid-template-columns: 1fr 1fr; } .invites .invite-form .field:first-child { grid-column: 1 / -1; } }
+
+/* Cameras page: the cross-camera linker below the list (it was the "Vehicle journeys" page) */
+#cam-linker:not(:empty) { margin-top: 22px; display: flex; flex-direction: column; gap: 12px; }
+.linker-head { flex-wrap: wrap; gap: 10px; }
