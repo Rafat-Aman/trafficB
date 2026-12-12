@@ -211,7 +211,11 @@ laptop).
 - **Google** (`GOOGLE_CLIENT_ID`): the server checks Google's signed ID token itself and keeps only the account id,
   email and name. The hosted site is **invite-only**: Google is the only method, and `SITE_ADMIN_EMAILS`,
   `SITE_POLICE_EMAILS` and `SITE_DRIVER_EMAILS` (`*` = any Google account) decide who may sign in and with which
-  role. These lists live in the server's private settings file, never in the repository.
+  role. These lists live in the server's private settings file, never in the repository. On top of them an
+  administrator can **invite** traffic police and drivers by Google address from **Accounts → People** (no username,
+  no password); invitations are kept in the database, every change is in the activity log, and the server's lists
+  always win: an address they name cannot be invited, changed or removed from the page. Removing an invitation
+  disables the account and signs it out.
 - **Drivers without Google**: their driving licence number plus a one-time code sent to the mobile registered against
   it. A licence number is printed on a card and handed around, so on its own it must not open anyone's record: the
   code is what authenticates. Both paths are rate limited, and the reply to a code request is word-for-word identical

@@ -643,3 +643,22 @@ html[lang="en"] .en-note { display: none; }
   .phone-session .avatar { display: none; }
   .nav-group { padding-top: 12px; }
 }
+
+/* ---------- Accounts: Google invitations (pageAdmin, People) */
+.invites .invite-form { display: grid; grid-template-columns: minmax(200px, 2fr) minmax(140px, 1fr) minmax(140px, 1fr) auto; gap: 10px;
+                        align-items: end; margin: 10px 0 14px; }
+.invites .invite-form input, .invites .invite-form select { width: 100%; }
+.role-chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-3); white-space: nowrap; }
+.role-chip.controller { background: var(--pill-good-bg); color: var(--pill-good); }
+.role-chip.admin { background: var(--pill-warn-bg); color: var(--pill-warn); }
+.invite-table svg { vertical-align: -2px; }
+table.kv.invite-table th, table.kv.people-table th { width: auto; padding-right: 12px; }
+table.kv.invite-table td, table.kv.people-table td { padding: 7px 12px 7px 0; vertical-align: middle; }
+table.kv.invite-table td:last-child, table.kv.people-table td:last-child { text-align: right; white-space: nowrap; padding-right: 0; }
+table.kv.invite-table td:nth-child(4) { white-space: nowrap; }
+.warn-text { color: var(--warning-ink); }
+.table-scroll { max-width: 100%; overflow-x: auto; }
+.other-signin summary { cursor: pointer; padding: 2px 0; }
+.other-signin[open] summary { margin-bottom: 12px; }
+.other-signin h3 { font-size: 14px; margin-bottom: 8px; }
+@media (max-width: 760px) { .invites .invite-form { grid-template-columns: 1fr 1fr; } .invites .invite-form .field:first-child { grid-column: 1 / -1; } }

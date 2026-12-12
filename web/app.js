@@ -2314,38 +2314,79 @@
     async function render() {
       const body = $("#a-body");
       if (tab === "people") {
-        const r = await api("/api/users");
-        body.innerHTML = `<div class="card">
-          <div class="card-head"><h2>People</h2></div>
-          <table class="kv wide"><tr><th>Name</th><th>Role</th><th>Signs in with</th><th>Last seen</th><th></th></tr>
+        const [r, inv] = await Promise.all([api("/api/users"), api("/api/invites")]);
+        const ROLE_NAME = { admin: "Administrator", controller: "Traffic police", driver: "Driver" };
+        const pwd = inv.methods.includes("password"), otp = inv.methods.includes("otp");
+        const listed = new Set(inv.items.map((i) => i.email));
+        const acctState = (a) => !a ? '<span class="muted">no account</span>'
+          : !a.active ? '<span class="chip">Disabled</span>'
+          : a.google_linked ? `Signed in${a.last_login ? ` <span class="muted">· last ${esc(fmt(a.last_login))}</span>` : ""}` : '<span class="muted">Not signed in yet</span>';
+        const lockIc = '<svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>';
+        const invRows = inv.items.map((i) => `<tr><td><b>${esc(i.email)}</b>${i.name ? `<div class="small muted">${esc(i.name)}</div>` : ""}</td>
+            <td><span class="role-chip ${esc(i.role)}">${esc(ROLE_NAME[i.role] || i.role)}</span></td>
+            <td class="small">${i.source === "server" ? `<span class="muted" title="SITE_ADMIN_EMAILS / SITE_POLICE_EMAILS / SITE_DRIVER_EMAILS in the server's settings file">${lockIc} Server settings</span>`
+              : `${esc(i.added_by_name || "")}<div class="muted">${esc(fmt(i.added_at))}</div>`}</td>
+            <td class="small">${acctState(i.account)}</td>
+            <td>${i.source === "site" ? `<button class="btn small danger" type="button" data-uninvite="${esc(i.email)}">Remove</button>`
+              : '<span class="small muted">Change it on the server</span>'}</td></tr>`).join("")
+          || '<tr><td colspan="5" class="muted small">Nobody yet.</td></tr>';
+        body.innerHTML = `<div class="card invites">
+          <div class="card-head"><h2>Who can sign in with Google</h2><span class="spacer"></span>
+            <span class="small muted">${inv.invite_only ? (inv.drivers_open ? "Staff by invitation; any Google account may sign in as a driver" : "Invitation only") : "Open: any Google account signs in as a driver"}</span></div>
+          <p class="small secondary">Add a person's Google address and choose their role. They sign in with <b>Sign in with Google</b> on any page:
+            no username, no password. Removing someone signs them out at once. Addresses set in the server's settings file show a lock and are changed there.</p>
+          ${inv.google ? "" : '<p class="small warn-text">Google sign-in is not set up on this server (GOOGLE_CLIENT_ID), so an invitation cannot be used yet.</p>'}
+          <form class="invite-form" id="inv-form" novalidate>
+            <label class="field">Google address<input id="inv-email" type="email" required placeholder="name@gmail.com…" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+            <label class="field">Role<select id="inv-role"><option value="controller">Traffic police</option><option value="driver">Driver</option></select></label>
+            <label class="field">Name<input id="inv-name" placeholder="optional" autocomplete="off"></label>
+            <button class="btn primary" type="submit" id="inv-add">Add</button>
+          </form>
+          <div class="table-scroll"><table class="kv wide invite-table"><tr><th>Google address</th><th>Role</th><th>Added by</th><th>Account</th><th></th></tr>${invRows}</table></div></div>
+          <div class="card">
+          <div class="card-head"><h2>People</h2><span class="spacer"></span><span class="small muted">${r.items.length} account${r.items.length === 1 ? "" : "s"}</span></div>
+          <div class="table-scroll"><table class="kv wide people-table"><tr><th>Name</th><th>Role</th><th>Signs in with</th><th>Last seen</th><th></th></tr>
           ${r.items.map((u) => {
             const ways = [u.username, u.licence_no, u.phone].filter(Boolean).map(esc);
             if (u.email) ways.push(`Google ${esc(u.email)}${u.google_linked ? "" : " <span class=\"muted\">(not used yet)</span>"}`);
-            return `<tr><td>${esc(u.name || "-")}</td><td>${esc({ admin: "Administrator", controller: "Traffic police", driver: "Driver" }[u.role] || u.role)}</td>
+            const fixed = u.email && listed.has(u.email);
+            return `<tr><td>${esc(u.name || "-")}</td><td>${esc(ROLE_NAME[u.role] || u.role)}</td>
             <td class="small">${ways.join(" · ") || "-"}</td>
             <td class="small muted">${esc(fmt(u.last_login))}</td>
-            <td class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn small" data-email="${u.id}">Google email</button>
+            <td class="row" style="gap:6px;flex-wrap:nowrap">${fixed ? "" : `<button class="btn small" data-email="${u.id}">Google email</button>`}
               <button class="btn small${u.active ? " danger" : ""}" data-toggle="${u.id}" data-active="${u.active}">${
-              u.active ? "Disable" : "Enable"}</button></td></tr>`; }).join("")}</table></div>
+              u.active ? "Disable" : "Enable"}</button></td></tr>`; }).join("")}</table></div></div>
+          ${otp || pwd ? `<details class="card other-signin"><summary><b>Other ways to sign in</b> <span class="small muted">(${[otp && "licence + SMS code for drivers", pwd && "username + password for staff"].filter(Boolean).join(", ")} - on in this server's LOGIN_METHODS)</span></summary>
           <div class="grid2">
-            <div class="card"><div class="card-head"><h2>Add a driver</h2></div>
-              <div class="small secondary">Drivers can also create their own account with "Continue with Google"
-                on the sign-in page. Add one here only to give them licence + SMS-code sign-in.</div>
+            ${otp ? `<div><h3>Add a driver with a licence</h3>
               <label class="field">Name<input id="d-name" autocomplete="off"></label>
               <label class="field">Driving licence number<input id="d-lic" placeholder="DK-1234567…" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
               <label class="field">Mobile (receives the sign-in code)<input id="d-phone" type="tel" inputmode="tel" placeholder="+8801…" autocomplete="off"></label>
-              <label class="field">Google email (optional)<input id="d-email" type="email" placeholder="name@gmail.com…" autocomplete="off" spellcheck="false"></label>
-              <button class="btn primary" id="d-add">Add driver</button></div>
-            <div class="card"><div class="card-head"><h2>Add staff</h2></div>
-              <div class="small secondary">Give a username and password, a Google email, or both. With a Google email
-                they can use "Continue with Google" and land in this role.</div>
+              <button class="btn primary" id="d-add">Add driver</button></div>` : ""}
+            ${pwd ? `<div><h3>Add staff with a password</h3>
               <label class="field">Name<input id="s-name" autocomplete="off"></label>
               <label class="field">Username<input id="s-user" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
               <label class="field">Password<input id="s-pass" type="password" autocomplete="new-password"></label>
-              <label class="field">Google email<input id="s-email" type="email" placeholder="name@gmail.com…" autocomplete="off" spellcheck="false"></label>
               <label class="field">Role<select id="s-role"><option value="controller">Traffic police (controller)</option>
                 <option value="admin">Administrator</option></select></label>
-              <button class="btn primary" id="s-add">Add staff</button></div></div>`;
+              <button class="btn primary" id="s-add">Add staff</button></div>` : ""}
+          </div></details>` : ""}`;
+        $("#inv-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const email = $("#inv-email").value.trim();
+          if (!email) { $("#inv-email").focus(); return; }
+          $("#inv-add").disabled = true;
+          try {
+            const out = await api("/api/invites", { method: "POST", body: { email, role: $("#inv-role").value, name: $("#inv-name").value } });
+            toast(`${esc(out.email)} can now sign in with Google as ${esc(ROLE_NAME[out.role] || out.role)}`, "ok", null, 4000);
+            render();
+          } catch (err) { fail(err); $("#inv-add").disabled = false; }
+        };
+        $$("[data-uninvite]").forEach((b) => b.onclick = async () => {
+          const email = b.dataset.uninvite;
+          if (!(await confirmBox(`Remove <b>${esc(email)}</b>? Their account is disabled and they are signed out at once.`, "Remove"))) return;
+          try { await api(`/api/invites/${encodeURIComponent(email)}`, { method: "DELETE" }); toast("Removed", "ok", null, 2500); render(); } catch (err) { fail(err); }
+        });
         $$("[data-toggle]").forEach((b) => b.onclick = async () => {
           const on = b.dataset.active !== "1", u = r.items.find((x) => String(x.id) === b.dataset.toggle) || {};
           if (!on && !(await confirmBox(`Disable <b>${esc(u.name || u.username || "this account")}</b>? They are signed out and cannot sign in until you enable the account again.`, "Disable"))) return;
@@ -2365,17 +2406,16 @@
                   m.close(); render(); } catch (e) { fail(e); }
           };
         });
-        $("#d-add").onclick = async () => {
+        if ($("#d-add")) $("#d-add").onclick = async () => {
           $("#d-add").disabled = true;
           try { await api("/api/users", { method: "POST", body: { role: "driver", name: $("#d-name").value,
-                  licence_no: $("#d-lic").value, phone: $("#d-phone").value, email: $("#d-email").value } });
+                  licence_no: $("#d-lic").value, phone: $("#d-phone").value } });
                 toast("Driver added", "ok", null, 2500); render(); } catch (e) { fail(e); $("#d-add").disabled = false; }
         };
-        $("#s-add").onclick = async () => {
+        if ($("#s-add")) $("#s-add").onclick = async () => {
           $("#s-add").disabled = true;
           try { await api("/api/users", { method: "POST", body: { role: $("#s-role").value,
-                  name: $("#s-name").value, username: $("#s-user").value, password: $("#s-pass").value,
-                  email: $("#s-email").value } });
+                  name: $("#s-name").value, username: $("#s-user").value, password: $("#s-pass").value } });
                 toast("Staff account added", "ok", null, 2500); render(); } catch (e) { fail(e); $("#s-add").disabled = false; }
         };
       } else if (tab === "vehicles") {
