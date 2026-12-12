@@ -146,6 +146,11 @@ security_list() {   # security_list <name>
 SL_PUB="$(security_list sl-public)"; SL_PRIV="$(security_list sl-private)"
 [[ "$(q network security-list get --security-list-id "$SL_PRIV" --query 'length(data."ingress-security-rules"[?protocol==`"6"` || protocol==`"17"`])')" == 0 ]] || die "security list has TCP/UDP ingress"
 log "security lists ok (ICMP path-MTU only)"
+# the VCN's own default security list (no subnet uses it) gets the same rules, so no future subnet inherits the
+# "SSH from anywhere" rule Oracle puts in every new default list
+DSL="$(q network vcn get --vcn-id "$VCN" --query 'data."default-security-list-id"')"
+oci network security-list update --security-list-id "$DSL" --ingress-security-rules "$SL_INGRESS" \
+    --egress-security-rules "$SL_EGRESS" --force --wait-for-state AVAILABLE >/dev/null
 
 subnet() {   # subnet <name> <cidr> <dns-label> <route-table> <security-list> <prohibit-public-ip true|false>
     local id
