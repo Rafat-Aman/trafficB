@@ -18,7 +18,7 @@
 #                too, never printed: TRAFFIC_DATA_DIR set for Oracle, the S3_* settings of ~/.oci/trafficbd-s3.env
 #                appended. Oracle's own fresh database is moved aside to <data>/pre-migration-<time>/, not deleted.
 #   verify       the row count of every table must match on both sides; then setup.sh runs again on Oracle (now
-#                with the S3 settings: Litestream, backup and corridor timers) and the dashboard must answer
+#                with the S3 settings: database copy, backup and corridor timers) and the dashboard must answer
 #   forward      Azure's Caddy sends every request to Oracle while DNS changes (a "moving" page if Oracle does not
 #                answer), so nothing is written to the old server; Oracle trusts Azure's address for X-Forwarded-For
 #   rollback     Azure serves the site itself again (its saved Caddyfile, its dashboard started). Anything written on
@@ -75,15 +75,14 @@ preflight() {
         grep -qE "^$k=.+" "$S3_ENV" || die "$S3_ENV has no $k"
     done
     echo "all five present (not shown)"
-    say "Bucket: is db/ empty?"
-    "$PY" - "$S3_ENV" <<'PY' || die "the bucket's db/ already holds a database copy; if it is from a failed attempt, delete db/ in the bucket (versions are kept) and run preflight again"
+    say "Bucket: database copy under db/"
+    "$PY" - "$S3_ENV" <<'PY' || die "the bucket cannot be read with $S3_ENV"
 import sys
 sys.path.insert(0, ".")
 from surveillance import objstore
 s3, bucket = objstore.client(objstore.load_env_file(sys.argv[1]))
 keys = objstore.list_keys(s3, bucket, "db/")
-print(f"{len(keys)} objects under db/")
-sys.exit(1 if keys else 0)
+print(f"{len(keys)} object(s) under db/ (Azure's own 15-minute copy; Oracle continues it after the move)")
 PY
 }
 
@@ -100,6 +99,8 @@ ${names// /, } {
 }
 EOF
     az 'sudo systemctl reload caddy && sudo systemctl stop dhaka-traffic && echo "maintenance on"'
+    # Azure's object-storage timers stop too: its (now frozen) database must never overwrite Oracle's copies
+    az 'sudo systemctl disable --now dhaka-traffic-dbcopy.timer dhaka-traffic-backup.timer dhaka-traffic-corridor.timer 2>/dev/null; echo "Azure timers off"'
 }
 
 copy() {
@@ -116,7 +117,7 @@ print("integrity:", ok)
 sys.exit(0 if ok == "ok" else 1)
 PY'
     say "Oracle: services stopped, its fresh database moved aside"
-    oc 'set -e; for u in dhaka-traffic dhaka-traffic-litestream dhaka-traffic-backup.timer dhaka-traffic-corridor.timer; do
+    oc 'set -e; for u in dhaka-traffic dhaka-traffic-dbcopy.timer dhaka-traffic-backup.timer dhaka-traffic-corridor.timer; do
             sudo systemctl stop $u 2>/dev/null || true; done
         D=$HOME/dhaka-traffic-data; mkdir -p $D; chmod 700 $D
         A=$D/pre-migration-$(date +%Y%m%d-%H%M%S); mkdir -p $A
@@ -156,9 +157,9 @@ verify() {
         die "the databases differ: the dashboard on Oracle was not started"
     fi
     echo "$(echo "$a" | wc -l) tables, every row count equal"
-    say "Oracle: setup again with the S3 settings (Litestream, backup and corridor timers), dashboard start"
+    say "Oracle: setup again with the S3 settings (database copy, backup and corridor timers), dashboard start"
     oc 'bash $HOME/dhaka-traffic/deploy/setup.sh'
-    oc 'systemctl is-active dhaka-traffic dhaka-traffic-litestream; curl -s -o /dev/null -w "dashboard: %{http_code}\n" http://127.0.0.1:8000/api/me'
+    oc 'systemctl is-active dhaka-traffic dhaka-traffic-dbcopy.timer; curl -s -o /dev/null -w "dashboard: %{http_code}\n" http://127.0.0.1:8000/api/me'
 }
 
 forward() {
@@ -201,7 +202,7 @@ EOF
 
 rollback() {
     say "Azure: serving the site itself again"
-    az "sudo test -f $AZ_CADDY_SAVED || exit 3; sudo cp $AZ_CADDY_SAVED /etc/caddy/Caddyfile && sudo systemctl reload caddy && sudo systemctl start dhaka-traffic && echo 'Azure is serving again'" \
+    az "sudo test -f $AZ_CADDY_SAVED || exit 3; sudo cp $AZ_CADDY_SAVED /etc/caddy/Caddyfile && sudo systemctl reload caddy && sudo systemctl start dhaka-traffic && (sudo systemctl enable --now dhaka-traffic-dbcopy.timer dhaka-traffic-backup.timer dhaka-traffic-corridor.timer 2>/dev/null || true) && echo 'Azure is serving again'" \
         || die "no saved Caddyfile on Azure ($AZ_CADDY_SAVED): nothing to roll back"
     echo "If DNS already points at Oracle, point it back to Azure. Data written on Oracle since the copy is not on Azure."
 }

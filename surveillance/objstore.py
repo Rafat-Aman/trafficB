@@ -1,8 +1,8 @@
 """Object storage through the S3-compatible API: the server's hourly data backup and the 3D corridor page's files.
 
 Oracle Cloud's bucket answers the S3 API at https://<namespace>.compat.objectstorage.<region>.oraclecloud.com, with
-path-style addressing. The database has its own continuous copy (Litestream, deploy/setup.sh); it is not handled
-here.
+path-style addressing. It also holds the database copy: a consistent SQLite snapshot every 15 minutes (snapshot_db,
+restore_db; dhaka-traffic-dbcopy.timer in deploy/setup.sh).
 
 Settings come from the environment (/etc/dhaka-traffic.env on the server, a root-only file; a private file such as
 ~/.oci/trafficbd-s3.env on the laptop). The keys are secrets: they never go in the repository, and nothing here
@@ -10,16 +10,19 @@ prints them.
 
     S3_ENDPOINT   S3_REGION   S3_BUCKET   S3_ACCESS_KEY_ID   S3_SECRET_ACCESS_KEY
 
-Bucket layout:  db/ (Litestream)   backup/data/ (backup)   corridor/view/ (publish / pull)
+Bucket layout:  db/ (database snapshot)   backup/data/ (backup)   corridor/view/ (publish / pull)
 
 Request budget. Oracle's Always Free tier includes 50,000 object-storage requests a month. Mirrors work from a
 manifest, so an idle run costs one request (pull) or none (backup), and only changed files are sent.
 """
 
+import gzip
 import hashlib
 import json
 import mimetypes
 import os
+import shutil
+import sqlite3
 import tempfile
 import time
 from fnmatch import fnmatch
@@ -260,7 +263,7 @@ def pull(s3, bucket, prefix, local_dir, log=print):
 # ---------------------------------------------------------------- backup (server): the data folder
 
 BACKUP_DIRS = ("evidence", "uploads", "outbox", "videos", "autozone")      # what the app writes and cannot remake
-BACKUP_SKIP = ("surveillance.db*", "*-litestream", "*-litestream/*",      # the database: Litestream copies it
+BACKUP_SKIP = ("surveillance.db*", "*-litestream", "*-litestream/*",      # the database: snapshot_db copies it
                "gpu_bundle", "gpu_bundle/*", "runs", "runs/*",           # rebuilt from the code / temporary
                "corridor", "corridor/*",                                 # pulled from the bucket
                "*.part", "*.tmp", "*.partial", "*.lock")
@@ -344,3 +347,107 @@ def restore_backup(s3, bucket, data_dir, prefix="backup/data/", log=print):
     stats = {"fetched": fetched, "kept": kept}
     log(f"restore {prefix}: {stats}")
     return stats
+
+
+# ---------------------------------------------------------------------------------------------- the database copy
+DB_KEY = "db/surveillance.db.gz"
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(CHUNK), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _integrity(path):
+    con = sqlite3.connect(path)
+    try:
+        return con.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        con.close()
+
+
+def snapshot_db(s3, bucket, db_path, key=DB_KEY, state=None, log=print):
+    """Copy the SQLite database to `key`: SQLite's online backup (a consistent copy while the dashboard keeps
+    writing), an integrity check, gzip, upload. Skipped when the database has not changed since the last copy
+    (`state`, a small JSON file next to it). The bucket keeps earlier copies as object versions; its lifecycle rule
+    drops them after 30 days. Returns the copy's sha256, or None when nothing was uploaded."""
+    db_path = Path(db_path)
+    if not db_path.exists():
+        log(f"no database at {db_path}: nothing to copy")
+        return None
+    state = Path(state) if state else db_path.with_name(".objstore_db.json")
+    fd, tmp = tempfile.mkstemp(prefix=".dbcopy-", suffix=".db", dir=db_path.parent)
+    os.close(fd)
+    gz = tmp + ".gz"
+    try:
+        src, dst = sqlite3.connect(db_path), sqlite3.connect(tmp)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+            src.close()
+        ok = _integrity(tmp)
+        if ok != "ok":
+            raise RuntimeError(f"the database copy failed its integrity check: {ok}")
+        digest = file_sha256(tmp)
+        try:
+            prev = json.loads(state.read_text())
+        except (OSError, ValueError):
+            prev = {}
+        if prev.get("sha256") == digest and prev.get("key") == key:
+            log("database unchanged since the last copy")
+            return None
+        with open(tmp, "rb") as f_in, gzip.open(gz, "wb", compresslevel=6) as f_out:
+            shutil.copyfileobj(f_in, f_out)
+        with open(gz, "rb") as f:
+            s3.put_object(Bucket=bucket, Key=key, Body=f, ContentType="application/gzip", Metadata={"sha256": digest})
+        state.write_text(json.dumps({"key": key, "sha256": digest, "at": int(time.time())}))
+        log(f"database copied to {key} ({os.path.getsize(gz) / 1e6:.2f} MB compressed)")
+        return digest
+    finally:
+        for p in (tmp, gz, tmp + "-journal"):
+            Path(p).unlink(missing_ok=True)
+
+
+def restore_db(s3, bucket, db_path, key=DB_KEY, log=print):
+    """On a server without a database, bring back the latest copy. True when restored, False when the bucket holds
+    none (a fresh start). Raises when a copy exists but cannot be restored intact, so the dashboard does not start on
+    an empty database instead (that would create a new admin and leave the cases behind)."""
+    db_path = Path(db_path)
+    if db_path.exists():
+        log(f"database present at {db_path}: nothing restored")
+        return False
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, gz = tempfile.mkstemp(prefix=".dbrestore-", suffix=".gz", dir=db_path.parent)
+    os.close(fd)
+    out = gz[:-3]
+    try:
+        try:
+            obj = s3.get_object(Bucket=bucket, Key=key)
+        except Exception as e:                  # botocore ClientError
+            if _is_missing(e):
+                log(f"no database copy at {key}: starting with a new database")
+                return False
+            raise
+        with open(gz, "wb") as f:
+            body = obj["Body"]
+            for b in iter(lambda: body.read(CHUNK), b""):
+                f.write(b)
+        with gzip.open(gz, "rb") as f_in, open(out, "wb") as f_out:
+            shutil.copyfileobj(f_in, f_out)
+        want = (obj.get("Metadata") or {}).get("sha256")
+        if want and file_sha256(out) != want:
+            raise RuntimeError(f"the copy at {key} does not match its checksum: not restored")
+        ok = _integrity(out)
+        if ok != "ok":
+            raise RuntimeError(f"the copy at {key} failed its integrity check ({ok}): not restored")
+        os.chmod(out, 0o600)
+        os.replace(out, db_path)
+        log(f"database restored from {key}")
+        return True
+    finally:
+        for p in (gz, out):
+            Path(p).unlink(missing_ok=True)

@@ -36,7 +36,8 @@ class FakeS3:
         self.requests += 1
         if (Bucket, Key) not in self.objects:
             raise Missing()
-        return {"Body": io.BytesIO(self.objects[(Bucket, Key)]["data"])}
+        o = self.objects[(Bucket, Key)]
+        return {"Body": io.BytesIO(o["data"]), "Metadata": dict(o["meta"])}
 
     def delete_object(self, Bucket, Key):
         self.requests += 1
@@ -236,6 +237,68 @@ class Backup(unittest.TestCase):
         self.assertNotIn("backup/data/uploads/job1/video.mp4", self.s3.keys())
 
 
+class DatabaseCopy(unittest.TestCase):
+    """snapshot_db / restore_db: a consistent copy of the SQLite database in the bucket, and its way back."""
+
+    def setUp(self):
+        import sqlite3
+        self.dir = Path(tempfile.mkdtemp())
+        self.db = self.dir / "surveillance.db"
+        con = sqlite3.connect(self.db)
+        con.execute("PRAGMA journal_mode=WAL")                     # as the dashboard runs it
+        con.execute("CREATE TABLE cases (id INTEGER PRIMARY KEY, plate TEXT)")
+        con.executemany("INSERT INTO cases (plate) VALUES (?)", [("x%d" % i,) for i in range(50)])
+        con.commit()
+        self.con = con                                              # kept open: the copy is taken while it is
+        self.s3 = FakeS3()
+
+    def tearDown(self):
+        self.con.close()
+
+    def rows(self, path):
+        import sqlite3
+        c = sqlite3.connect(path)
+        try:
+            return c.execute("SELECT COUNT(*) FROM cases").fetchone()[0]
+        finally:
+            c.close()
+
+    def test_copy_uploads_once_per_change(self):
+        first = objstore.snapshot_db(self.s3, "b", self.db, log=lambda *a: None)
+        self.assertTrue(first)
+        self.assertEqual(self.s3.keys("db/"), [objstore.DB_KEY])
+        meta = self.s3.objects[("b", objstore.DB_KEY)]
+        self.assertEqual(meta["type"], "application/gzip")
+        self.assertEqual(meta["meta"]["sha256"], first)
+        n = self.s3.requests
+        self.assertIsNone(objstore.snapshot_db(self.s3, "b", self.db, log=lambda *a: None))   # unchanged: no upload
+        self.assertEqual(self.s3.requests, n)
+        self.con.execute("INSERT INTO cases (plate) VALUES ('new')")
+        self.con.commit()
+        self.assertNotEqual(objstore.snapshot_db(self.s3, "b", self.db, log=lambda *a: None), first)
+        self.assertEqual(self.s3.requests, n + 1)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir() if p.name.startswith(".dbcopy")), [])   # no leftovers
+
+    def test_restore_brings_the_copy_back_only_where_there_is_no_database(self):
+        objstore.snapshot_db(self.s3, "b", self.db, log=lambda *a: None)
+        target = self.dir / "rebuilt" / "surveillance.db"
+        self.assertTrue(objstore.restore_db(self.s3, "b", target, log=lambda *a: None))
+        self.assertEqual(self.rows(target), 50)
+        self.assertEqual(oct(target.stat().st_mode & 0o777), oct(0o600))
+        self.assertFalse(objstore.restore_db(self.s3, "b", target, log=lambda *a: None))     # present: untouched
+        self.assertFalse(objstore.restore_db(FakeS3(), "b", self.dir / "fresh" / "surveillance.db", log=lambda *a: None))
+
+    def test_a_damaged_copy_is_refused_and_nothing_is_written(self):
+        objstore.snapshot_db(self.s3, "b", self.db, log=lambda *a: None)
+        import gzip
+        o = self.s3.objects[("b", objstore.DB_KEY)]
+        o["data"] = gzip.compress(gzip.decompress(o["data"])[:-4096] + b"\0" * 4096)     # same size, other content
+        target = self.dir / "rebuilt" / "surveillance.db"
+        with self.assertRaises(RuntimeError):
+            objstore.restore_db(self.s3, "b", target, log=lambda *a: None)
+        self.assertFalse(target.exists())
+
+
 class Scripts(unittest.TestCase):
     setup = (ROOT / "deploy" / "setup.sh").read_text()
 
@@ -245,23 +308,14 @@ class Scripts(unittest.TestCase):
         end = next(i for i in range(start, len(lines)) if lines[i] == "EOF")
         return "\n".join(lines[start:end])
 
-    def test_litestream_config_uses_only_known_fields_and_keeps_secrets_out(self):
-        import yaml
-        text = self.heredoc('sudo tee "$LS_CONF"')
-        self.assertNotIn("AKIA", text)
-        for name in ("S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"):        # expanded by Litestream from the environment
-            self.assertIn("${%s}" % name, text)
-        cfg = yaml.safe_load(text.replace("__DB__", "/data/surveillance.db"))
-        # field names of litestream v0.5.20's cmd/litestream/main.go (the pinned version)
-        self.assertLessEqual(set(cfg), {"snapshot", "levels", "l0-retention", "l0-retention-check-interval", "dbs"})
-        rep = cfg["dbs"][0]["replica"]
-        self.assertLessEqual(set(rep), {"type", "bucket", "path", "endpoint", "region", "force-path-style",
-                                        "access-key-id", "secret-access-key", "sync-interval"})
-        self.assertEqual((rep["type"], rep["path"], rep["force-path-style"]), ("s3", "db", True))
-        hours = lambda s: int(s[:-1]) if s.endswith("h") else int(s[:-1]) / 60
-        self.assertGreaterEqual(hours(cfg["snapshot"]["retention"]), hours(cfg["snapshot"]["interval"]))
-        # the free tier's 50,000 requests a month: at most one upload per sync interval of 5 minutes or more
-        self.assertGreaterEqual(hours(rep["sync-interval"]) * 60, 5)
+    def test_database_copy_is_a_15_minute_snapshot_timer_not_litestream(self):
+        timer = self.heredoc("sudo tee /etc/systemd/system/dhaka-traffic-dbcopy.timer")
+        self.assertIn("OnUnitActiveSec=15m", timer)
+        self.assertIn("dbcopy)   what=", self.setup)
+        self.assertIn("cmd=db-snapshot", self.setup)
+        self.assertIn("dhaka-traffic-dbcopy.timer", self.setup.split("enable -q --now", 1)[1].splitlines()[0])
+        self.assertNotIn("litestream replicate", self.setup)        # Oracle's S3 API refused Litestream 0.5.20
+        self.assertIn("db-restore", (ROOT / "deploy" / "db_restore.sh").read_text())
 
     def test_services_run_sandboxed_as_the_login_user(self):
         sandbox = self.setup.split('SANDBOX="', 1)[1].split('"', 1)[0]
@@ -272,8 +326,6 @@ class Scripts(unittest.TestCase):
         self.assertIn("User=$USER", unit)
         self.assertIn("ReadWritePaths=$DATA $APP/models $APP/runs", unit)
         self.assertIn("127.0.0.1 --port 8000", unit)                     # only Caddy faces the network
-        self.assertIn('LITESTREAM_SHA256', self.setup)
-        self.assertIn('sha256sum -c', self.setup)
 
     def test_deploy_scripts_parse(self):
         for f in ["deploy/setup.sh", "deploy/push.sh", "deploy/push_corridor.sh", "deploy/db_restore.sh",

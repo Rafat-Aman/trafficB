@@ -180,8 +180,14 @@ DigitalOcean bills a powered-off droplet in full. To stop paying, snapshot it an
 
 ## Oracle Cloud
 
-The production site runs on Oracle Cloud's Always Free tier: one Arm server with no public address, behind a network
+The site is moving to Oracle Cloud's Always Free tier: one Arm server with no public address, behind a network
 load balancer, with a private object storage bucket for the database copy, backups and the corridor 3D data.
+
+**Where it stands (12 Dec 2026):** the network, Bastion, bucket, storage-only access key, alerts and the zero-spend
+budget exist (`deploy/oracle/infra/create.sh`). Oracle had no free Arm (A1) capacity in `ap-singapore-2` (the
+tenancy's only region), so the server and the load balancer are not created yet; `create.sh` keeps retrying (it never
+falls back to a paid shape). Until then the site keeps running on the Azure VM, which already has the `S3_*` settings:
+its database copy and hourly backups go to the Oracle bucket.
 
 ```
 browser ──TCP 80/443──▶ Network Load Balancer (public IP, visitor's address preserved)
@@ -189,7 +195,7 @@ browser ──TCP 80/443──▶ Network Load Balancer (public IP, visitor's ad
                               ▼  private subnet, no public IP; SSH only through Oracle's Bastion service
                         Ubuntu 24.04 arm64 server
                           Caddy :443 (Let's Encrypt, security headers) ──▶ dashboard 127.0.0.1:8000
-                          Litestream ──────────────▶ bucket trafficbd-data/db/            (database, continuous)
+                          dhaka-traffic-dbcopy.timer ─▶ trafficbd-data/db/              (database; every 15 min)
                           dhaka-traffic-backup.timer ─▶ trafficbd-data/backup/data/     (evidence, uploads, outbox; hourly)
                           dhaka-traffic-corridor.timer ◀─ trafficbd-data/corridor/view/ (3D page data; laptop publishes)
 ```
@@ -204,10 +210,12 @@ browser ──TCP 80/443──▶ Network Load Balancer (public IP, visitor's ad
 - **Object storage** is reached through its S3-compatible API with an access key that may use only this bucket. The
   five `S3_*` settings live in `/etc/dhaka-traffic.env` (root-only) and, for publishing from the laptop, in
   `~/.oci/trafficbd-s3.env` (chmod 600). Nothing prints them.
-- **Request budget.** Always Free includes 20 GB and 50,000 requests a month. Litestream ships changes at most every
-  5 minutes (so up to 5 minutes of changes can be lost with the server), compacts every 15 minutes and hourly, takes a
-  daily snapshot and keeps 3 days. The backup and the corridor pull work from manifests, so an idle hour costs at most
-  one request. Files over `BACKUP_MAX_FILE_MB` (default 300; raw uploads) are left out of the backup.
+- **Database copy.** Every 15 minutes a consistent SQLite snapshot (the online backup API, safe while the dashboard
+  writes) is checked, compressed and uploaded to `db/surveillance.db.gz`, only when the database changed. So up to 15
+  minutes of changes can be lost with the server. The bucket keeps 30 days of earlier copies as object versions.
+  (Litestream 0.5.20 was tried first: Oracle's S3 API refused its requests with SignatureDoesNotMatch.)
+- **Request budget.** Always Free includes 20 GB and 50,000 requests a month. The database copy costs at most 96
+  uploads a day; the backup and the corridor pull work from manifests, so an idle hour costs at most one request. Files over `BACKUP_MAX_FILE_MB` (default 300; raw uploads) are left out of the backup.
 - **Public landing map** uses OpenStreetMap: `LANDING_GOOGLE_MAP_LOADS` defaults to 0, so no Google key is handed to
   visitors. Set a number only after restricting the browser key to the site in Google Cloud.
 
@@ -225,7 +233,7 @@ browser ──TCP 80/443──▶ Network Load Balancer (public IP, visitor's ad
 3. Publish the corridor data from the laptop: `.venv/bin/python tools/corridor_publish.py`.
 4. Move the live data and switch over, one step at a time (`deploy/oracle/server/migrate_from_azure.sh`; the variables
    are at its top): `preflight`, `maintenance`, `copy`, `verify` (row counts must match; it runs setup.sh again, which
-   now adds Litestream and the timers), `forward` (Azure sends every request to Oracle while DNS changes).
+   now adds the database copy and the timers), `forward` (Azure sends every request to Oracle while DNS changes).
 5. Point the DNS records (`@` and `www`) at the load balancer's IP. Once `curl -sI https://trafficbd.me` shows Oracle
    (Caddy has the certificate; `sudo systemctl reload caddy` asks again), stop forwarding later and drop the trusted
    proxy: `setup.sh --trust-proxy none`.
@@ -240,21 +248,22 @@ too).
 
 | What | Where | How often |
 |---|---|---|
-| Database | `db/` (Litestream) | every 5 minutes at most; daily snapshot, 3 days kept |
+| Database | `db/surveillance.db.gz` | every 15 minutes when it changed; 30 days of earlier versions |
 | Evidence, uploads, outbox, videos, autozone, settings files | `backup/data/` | hourly; deletions follow, old versions stay in the bucket |
 | Corridor 3D data | `corridor/view/` | published from the laptop |
 
 The bucket keeps object versions, so an overwritten or deleted backup can be brought back until its lifecycle rule
 removes the old version.
 
-**Restore drill** (do it once after setting up, and after changing the Litestream settings):
+**Restore drill** (do it once after setting up, and after changing the backup settings):
 
 ```bash
 # on the server: restore the database from the bucket into a scratch file and compare with the live one
-sudo bash -c 'set -a; . /etc/dhaka-traffic.env; set +a; litestream restore -config /etc/dhaka-traffic-litestream.yml -o /tmp/drill.db "$TRAFFIC_DATA_DIR/surveillance.db"'
-sqlite3 /tmp/drill.db 'PRAGMA integrity_check; SELECT COUNT(*) FROM users;'
+sudo systemd-run --quiet --wait --pipe --uid="$USER" -p EnvironmentFile=/etc/dhaka-traffic.env \
+    ~/dhaka-traffic/.venv/bin/python ~/dhaka-traffic/tools/objstore_sync.py db-restore --data /tmp/drill
+sqlite3 /tmp/drill/surveillance.db 'PRAGMA integrity_check; SELECT COUNT(*) FROM users;'
 sqlite3 ~/dhaka-traffic-data/surveillance.db 'SELECT COUNT(*) FROM users;'
-sudo rm /tmp/drill.db
+rm -r /tmp/drill
 ```
 
 **A lost or rebuilt server** comes back with its data: run setup.sh with the `S3_*` settings in place, and the

@@ -22,7 +22,7 @@
 #   - dhaka-traffic.service    the dashboard on 127.0.0.1:8000 in a systemd sandbox, restarted on failure and at boot
 #   - Caddy                    HTTPS on 443 (Let's Encrypt) with security headers, proxying to the dashboard
 #   - with S3_* settings in the env file (object storage, deploy/README.md "Oracle Cloud"):
-#       Litestream             continuous copy of the database to the bucket; restored first on a fresh server
+#       database copy timer    the database to the bucket every 15 minutes; restored first on a fresh server
 #       backup timer           hourly copy of evidence, uploads and outbox to the bucket
 #       corridor timer         pulls the 3D corridor page's data from the bucket
 #
@@ -40,12 +40,7 @@ APP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA="$HOME/dhaka-traffic-data"
 ENV_FILE=/etc/dhaka-traffic.env
 UNIT=/etc/systemd/system/dhaka-traffic.service
-LS_CONF=/etc/dhaka-traffic-litestream.yml
-LITESTREAM_VERSION=0.5.20
-declare -A LITESTREAM_SHA256=(      # from the release's checksums.txt, pinned here
-    [arm64]=95bc5b0701c9cd34a8fe65adb6366443e75f05853a00455b2514b0a95f359de8
-    [x86_64]=4dddb8aac23bffde79f3190e800c1a216822a263fd0c712df24cc5ca40c46547
-)
+LS_CONF=/etc/dhaka-traffic-litestream.yml      # only to remove an earlier Litestream setup (see below)
 
 DOMAIN="" REDIRECTS="" ALSO="" TRUSTED="" ALSO_SET=0 TRUSTED_SET=0
 while [[ $# -gt 0 ]]; do
@@ -221,7 +216,7 @@ if ! sudo grep -q '^# --- Object storage' "$ENV_FILE"; then
     sudo tee -a "$ENV_FILE" >/dev/null <<'EOF'
 
 # --- Object storage (S3-compatible bucket; deploy/README.md "Oracle Cloud") -------------------------------------------
-# With all five set, setup.sh adds the database copy (Litestream), the hourly backup and the corridor data pull.
+# With all five set, setup.sh adds the database copy (every 15 min), the hourly backup and the corridor data pull.
 # S3_ENDPOINT=https://<namespace>.compat.objectstorage.<region>.oraclecloud.com
 # S3_REGION=
 # S3_BUCKET=trafficbd-data
@@ -266,49 +261,16 @@ SystemCallArchitectures=native
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 UMask=0077"
 
-if [[ $S3_READY == 1 ]]; then
-    step "Database copy to the bucket (Litestream $LITESTREAM_VERSION)"
-    deb_arch="$([[ $ARCH == aarch64 ]] && echo arm64 || echo x86_64)"
-    if ! litestream version 2>/dev/null | grep -q "$LITESTREAM_VERSION"; then
-        tmp="$(mktemp -d)"
-        curl -fsSL -o "$tmp/litestream.deb" \
-            "https://github.com/benbjohnson/litestream/releases/download/v$LITESTREAM_VERSION/litestream-$LITESTREAM_VERSION-linux-$deb_arch.deb"
-        echo "${LITESTREAM_SHA256[$deb_arch]}  $tmp/litestream.deb" | sha256sum -c --quiet \
-            || { echo "litestream.deb does not match its pinned checksum: not installed" >&2; rm -rf "$tmp"; exit 1; }
-        sudo dpkg -i "$tmp/litestream.deb" >/dev/null
-        rm -rf "$tmp"
-    fi
-    # The package's own unit runs as root from /etc/litestream.yml; ours runs as the app user.
-    sudo systemctl disable --now litestream 2>/dev/null || true
-    # Credentials come from the env file through the service environment; this file holds none.
-    # Request budget (Always Free: 50,000 requests a month): changes ship at most every 5 minutes (so up to 5 minutes
-    # of changes can be lost with the server), are compacted every 15 minutes and every hour, and a snapshot is
-    # taken daily; files older than 3 days are removed. The database is a few MB, so this stays far under 20 GB.
-    sudo tee "$LS_CONF" >/dev/null <<'EOF'
-# Continuous copy of the dashboard's database to the bucket (deploy/setup.sh, deploy/README.md "Oracle Cloud").
-snapshot:
-  interval: 24h
-  retention: 72h
-levels:
-  - interval: 15m
-  - interval: 1h
-l0-retention: 15m
-l0-retention-check-interval: 15m
-dbs:
-  - path: __DB__
-    replica:
-      type: s3
-      bucket: ${S3_BUCKET}
-      path: db
-      endpoint: ${S3_ENDPOINT}
-      region: ${S3_REGION}
-      force-path-style: true
-      access-key-id: ${S3_ACCESS_KEY_ID}
-      secret-access-key: ${S3_SECRET_ACCESS_KEY}
-      sync-interval: 5m
-EOF
-    sudo sed -i "s#__DB__#$DATA/surveillance.db#" "$LS_CONF"
-    sudo chmod 644 "$LS_CONF"
+# An earlier version of this script copied the database with Litestream 0.5.20, whose S3 client Oracle's S3 API
+# refuses (SignatureDoesNotMatch on every request). The copy is now a consistent SQLite snapshot every 15 minutes
+# (tools/objstore_sync.py db-snapshot) through the same S3 client as the backups. Remove the old setup if present.
+if [[ -f /etc/systemd/system/dhaka-traffic-litestream.service || -f "$LS_CONF" ]] || dpkg -s litestream >/dev/null 2>&1; then
+    step "Removing the earlier Litestream database copy"
+    sudo systemctl disable --now dhaka-traffic-litestream litestream 2>/dev/null || true
+    sudo rm -f /etc/systemd/system/dhaka-traffic-litestream.service "$LS_CONF"
+    rm -rf "$DATA/.surveillance.db-litestream" "$DATA/surveillance.db-litestream"      # its local state, if any
+    if dpkg -s litestream >/dev/null 2>&1; then sudo dpkg -r litestream >/dev/null; fi
+    sudo systemctl daemon-reload
 fi
 
 step "Service"
@@ -343,28 +305,12 @@ sudo systemctl restart dhaka-traffic
 
 if [[ $S3_READY == 1 ]]; then
     step "Database copy, hourly backup and corridor data timers"
-    sudo tee /etc/systemd/system/dhaka-traffic-litestream.service >/dev/null <<EOF
-[Unit]
-Description=Continuous copy of the dashboard database to object storage (Litestream)
-After=network-online.target dhaka-traffic.service
-Wants=network-online.target
-
-[Service]
-User=$USER
-EnvironmentFile=$ENV_FILE
-ExecStart=/usr/bin/litestream replicate -config $LS_CONF
-Restart=always
-RestartSec=10
-ReadWritePaths=$DATA
-$SANDBOX
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    for job in backup corridor; do
-        what="$([[ $job == backup ]] && echo "Hourly backup of the data folder to object storage" \
-                                   || echo "Pull the corridor 3D page's data from object storage")"
-        cmd="$([[ $job == backup ]] && echo backup || echo corridor-pull)"
+    for job in dbcopy backup corridor; do
+        case $job in
+            dbcopy)   what="Copy the dashboard database to object storage"; cmd=db-snapshot ;;
+            backup)   what="Hourly backup of the data folder to object storage"; cmd=backup ;;
+            corridor) what="Pull the corridor 3D page's data from object storage"; cmd=corridor-pull ;;
+        esac
         sudo tee "/etc/systemd/system/dhaka-traffic-$job.service" >/dev/null <<EOF
 [Unit]
 Description=$what
@@ -383,6 +329,17 @@ ReadWritePaths=$DATA
 $SANDBOX
 EOF
     done
+    sudo tee /etc/systemd/system/dhaka-traffic-dbcopy.timer >/dev/null <<'EOF'
+[Unit]
+Description=Copy the dashboard database to object storage every 15 minutes (skipped when unchanged)
+
+[Timer]
+OnBootSec=2m
+OnUnitActiveSec=15m
+
+[Install]
+WantedBy=timers.target
+EOF
     sudo tee /etc/systemd/system/dhaka-traffic-backup.timer >/dev/null <<'EOF'
 [Unit]
 Description=Hourly backup of the data folder to object storage
@@ -407,9 +364,8 @@ OnUnitActiveSec=6h
 WantedBy=timers.target
 EOF
     sudo systemctl daemon-reload
-    sudo systemctl enable -q --now dhaka-traffic-litestream dhaka-traffic-backup.timer dhaka-traffic-corridor.timer
-    sudo systemctl restart dhaka-traffic-litestream
-    sudo systemctl start --no-block dhaka-traffic-corridor
+    sudo systemctl enable -q --now dhaka-traffic-dbcopy.timer dhaka-traffic-backup.timer dhaka-traffic-corridor.timer
+    sudo systemctl start --no-block dhaka-traffic-dbcopy dhaka-traffic-corridor
     echo "bucket reachable?  sudo systemctl start dhaka-traffic-backup && journalctl -u dhaka-traffic-backup -n 5"
 else
     echo
