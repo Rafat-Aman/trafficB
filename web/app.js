@@ -826,6 +826,7 @@
       return { kph: w ? sum / w : null, veh, queue, occ: occ.length ? occ.reduce((a, b) => a + b, 0) / occ.length : null, zones: zs.length };
     }
     function drawSpeed(t) {
+      if (!$("#ch-speed")) return;   // the speed card is on the Live cameras tab only (none in GPU-service mode)
       const cam = camOf(sel);
       $("#spd-cam").textContent = cam ? cam.name : "";
       const box = $("#ch-speed");
