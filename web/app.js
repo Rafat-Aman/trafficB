@@ -65,6 +65,7 @@
     gauge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4.5 17a8.5 8.5 0 1115 0"/><path d="M12 13l4-4"/></svg>',
     trail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M8.2 6H15a3 3 0 010 6H9a3 3 0 000 6h6.8"/></svg>',
     chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M6 9l6 6 6-6"/></svg>',
+    lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg>',
   };
   for (const k in ICON) ICON[k] = ICON[k].replace("<svg", '<svg aria-hidden="true" focusable="false"');
   // Short names for the violation types (the full titles come from the server).
@@ -565,29 +566,31 @@
     AuthGate.prompt($("#locked"), "Sign in as traffic police or staff to see this page. Cases, number plates and evidence are shown only to signed-in staff.");
   }
 
-  // Signed out, the control room keeps its shape: the camera panel and the overview, each with a sign-in prompt in
-  // place of the data. Nothing is requested. "Add camera" opens the sign-in popup and then the camera form.
+  // Signed out, the control room shows its shape without its data: the public map (where the cameras are), and beside
+  // and below it a blurred preview of the overview drawn from made-up numbers (web/preview.js), under a sign-in card.
+  // The preview is inert (aria-hidden, no tab stops, no links) and nothing is requested for it.
   function pageDashboardVisitor(main) {
+    const blurred = (html) => `<div class="preview" aria-hidden="true" inert>${html}</div>`;
     main.innerHTML = `
-      <section class="landing" id="landing" aria-label="Cameras on the map"></section>
-      <div class="dash">
-        <section class="place place-locked" aria-label="Camera">
-          <div class="place-head"><div class="cam-pick static"><b>Dhaka cameras</b></div>
-            <div class="place-sub"><span class="pill idle">Signed out</span></div></div>
-          <div class="place-art" aria-hidden="true">${ICON.cam.replace("<svg", '<svg width="44" height="44"')}</div>
-          <p class="muted small place-note">The camera picker, live view and the map of camera positions open after signing in.</p>
+      <div class="dash-top">
+        <section class="landing" id="landing" aria-label="Cameras on the map"></section>
+        <section class="dash-stats preview-zone preview-side" aria-label="Statistics (staff only)">
+          ${blurred(window.Preview ? window.Preview.stats() : "")}
+          <div class="preview-badge">${ICON.lock}<span>Live numbers are for signed-in staff</span></div>
         </section>
-        <div class="dash-main">
-          <div class="dash-bar"><h1 class="dash-h1">Control room</h1><span class="spacer"></span>
-            <a class="btn" href="#/review">${ICON.check}Review queue</a>${gpuMode() ? "" : `<button class="btn primary" type="button" id="v-add">${ICON.plus}Add camera</button>`}</div>
-          ${gpuMode() ? '<div id="gpu-root" class="gpu-root"></div>' : ""}
-          <div id="dash-locked"></div>
+      </div>
+      <section class="preview-zone preview-main" aria-labelledby="cta-h">
+        ${blurred(window.Preview ? window.Preview.dashboard() : "")}
+        <div class="preview-cta card">
+          <h1 id="cta-h">The control room</h1>
+          <p>Traffic police and administrators see the cameras, the cases they find, number plates, evidence and the
+            statistics here. Behind this card is a blurred sample made of invented data.</p>
+          <button class="btn primary" type="button" id="cta-signin">Sign in</button>
+          <p class="small muted">Sign-in is by invitation. A driver sees their own citations on the driver portal.</p>
         </div>
-      </div>`;
-    AuthGate.prompt($("#dash-locked"), "Sign in to see the cameras, the cases they found, and the statistics.");
+      </section>`;
+    $("#cta-signin").onclick = () => AuthGate.require().catch(() => { /* cancelled */ });
     if (window.Landing) window.Landing.mount($("#landing"), { signedIn: false });
-    if (gpuMode()) return window.Gpu.render($("#gpu-root"), App);
-    $("#v-add").onclick = () => AuthGate.require({ resuming: true }).then(() => go("#/cameras?add=1")).catch(() => { /* cancelled */ });
   }
 
   // ---- pieces of the overview

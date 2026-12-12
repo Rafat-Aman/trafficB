@@ -198,7 +198,9 @@ are at least 120 px wide.
 | **Administrator** | Everything | Cameras, zones, accounts, the vehicle registry, fines and payments, the activity log |
 
 **Every page opens signed out** as an empty shell, and signing in is a popup on any page (`web/authgate.js`); an old
-`/login` link opens the popup. Every `/api/` route except sign-in and a short public list answers 401 to a visitor
+`/login` link opens the popup. A visitor's dashboard shows the public map and, beside and below it, a **blurred
+sample of the control room made of invented data** (`web/preview.js`: "DEMO-XX" plates, "Sample camera" names, no
+request to the server) under a sign-in card; the sample is `aria-hidden`, `inert` and has no links or buttons. Every `/api/` route except sign-in and a short public list answers 401 to a visitor
 ([Security](#security)). The driver portal is a **separate page**, not a filtered dashboard, so there is no state in
 which the wrong thing can be shown to the wrong person.
 

@@ -153,7 +153,6 @@ body[data-page="dashboard"] .feed-item { background: var(--surface-1); }
   .place { position: static; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .place-head, .place-facts, .place-note { grid-column: 1; }
   .place-view { grid-column: 2; grid-row: 1 / span 3; }
-  .place-locked .place-art { grid-column: 2; grid-row: 1 / span 2; }
 }
 @media (max-width: 980px) {
   .ins-grid { grid-template-columns: minmax(0, 1fr); }
@@ -172,7 +171,36 @@ body[data-page="dashboard"] .feed-item { background: var(--surface-1); }
 @media (max-width: 480px) {
   .legend { display: none; }
 }
-.place-locked { height: auto; min-height: 0; }
+
+/* ---------- signed out: a blurred sample of the overview (web/preview.js) under a sign-in card */
+.preview-zone { position: relative; min-width: 0; }
+/* an opaque backdrop under the blur: blurring over transparency smears dark seams in some renderers */
+.preview { filter: blur(6px) saturate(0.8); background: var(--surface-1); border-radius: 18px; padding: 2px;
+           pointer-events: none; user-select: none; -webkit-user-select: none; }
+.preview-main { margin-top: 4px; min-height: 520px; }
+.preview-main .preview { max-height: 900px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 70%, transparent);
+                         mask-image: linear-gradient(#000 70%, transparent); }
+.preview-cta { position: absolute; left: 50%; top: 28px; transform: translateX(-50%); width: min(470px, calc(100% - 24px));
+               text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 26px 26px 22px;
+               box-shadow: 0 18px 50px rgba(0, 0, 0, 0.18); z-index: 2; }
+.preview-cta h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.3px; }
+.preview-cta p { margin: 0; color: var(--text-secondary); text-wrap: pretty; }
+.preview-cta .btn.primary { min-width: 160px; justify-content: center; margin-top: 4px; }
+.preview-badge { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 8px;
+                 padding: 9px 14px; border-radius: 999px; background: var(--surface-1); box-shadow: var(--shadow); font-size: 13px;
+                 font-weight: 600; white-space: nowrap; z-index: 2; }
+.preview-badge svg { width: 16px; height: 16px; color: var(--accent); }
+.preview .dash-tabs span { padding: 8px 16px; border-radius: 10px; color: var(--text-secondary); font-weight: 550; }
+.preview .dash-tabs span.on { background: var(--accent-strong); color: var(--accent-ink); }
+.preview-video { aspect-ratio: 16 / 9; border-radius: 12px; display: grid; place-items: end start; padding: 10px; color: #fff; font-size: 12px;
+                 background: linear-gradient(160deg, #50606a 0%, #2c363c 55%, #1d2327 100%); }
+.preview-shot { aspect-ratio: 4 / 3; border-radius: 10px; background: linear-gradient(135deg, #8a959b, #4c565c); }
+.preview-thumb { width: 76px; height: 56px; flex: none; border-radius: 8px; background: linear-gradient(135deg, #9aa4a9, #59636a); }
+.preview .feed-item { display: flex; gap: 10px; padding: 8px; }
+@media (max-width: 760px) {
+  .preview-main { min-height: 460px; }
+  .preview-cta { top: 40px; padding: 20px 16px; }
+}
 
 /* ---- landing map: the working cameras highlighted, the rest of Dhaka greyed out (web/landing.js) */
 .landing { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 360px); gap: 0; margin-bottom: 22px;
