@@ -180,14 +180,17 @@ DigitalOcean bills a powered-off droplet in full. To stop paying, snapshot it an
 
 ## Oracle Cloud
 
-The site is moving to Oracle Cloud's Always Free tier: one Arm server with no public address, behind a network
-load balancer, with a private object storage bucket for the database copy, backups and the corridor 3D data.
+Oracle Cloud's Always Free tier is used for storage today, and a move of the server itself is prepared: one Arm
+server with no public address, behind a network load balancer, with a private object storage bucket for the database
+copy, backups and the corridor 3D data.
 
-**Where it stands (12 Dec 2026):** the network, Bastion, bucket, storage-only access key, alerts and the zero-spend
-budget exist (`deploy/oracle/infra/create.sh`). Oracle had no free Arm (A1) capacity in `ap-singapore-2` (the
-tenancy's only region), so the server and the load balancer are not created yet; `create.sh` keeps retrying (it never
-falls back to a paid shape). Until then the site keeps running on the Azure VM, which already has the `S3_*` settings:
-its database copy and hourly backups go to the Oracle bucket.
+**Where it stands (12 Dec 2026): the live site stays on the Azure VM.** Oracle offered no free Arm (A1) capacity in
+`ap-singapore-2` (the tenancy's only region) in four days of tries, and the scripts never fall back to a paid shape.
+What exists on Oracle (`deploy/oracle/infra/create.sh`, run with `SKIP_VM=1`): the network, Bastion, the bucket, the
+storage-only access key, the alert topic and the zero-spend budget, all Always Free. The Azure VM has the `S3_*`
+settings, so its database copy (every 15 minutes), hourly backups and the corridor data pull use the Oracle bucket.
+To finish the move later, run `create.sh` without `SKIP_VM` (it retries for capacity), then follow "First deploy"
+below.
 
 ```
 browser ──TCP 80/443──▶ Network Load Balancer (public IP, visitor's address preserved)
