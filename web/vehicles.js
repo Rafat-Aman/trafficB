@@ -5,7 +5,9 @@
   const $ = (s) => document.querySelector(s);
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const PAGE = 50;
-  const S = { camera: "", run: "", q: "", status: "", offset: 0, total: 0, items: [], sel: null, resolvedRun: null };
+  const S = { camera: "", run: "", q: "", cls: "", colour: "", status: "", confidence: "", sort: "first_newest",
+              offset: 0, total: 0, items: [], sel: null };
+  let loadVersion = 0;
   const SWATCH = { white: "#f4f4f4", silver: "#c4c7cc", grey: "#8a8d93", black: "#1a1a1a", red: "#d33", orange: "#ee8a1c",
                    yellow: "#f0d020", green: "#2f9e44", blue: "#2f6fdb", purple: "#8450c8", brown: "#7a4a24", mixed: "linear-gradient(90deg,#d33,#2f9e44,#2f6fdb)" };
   const STATUS_HELP = { read: "confirmed", partial: "number only", unreadable: "seen but not readable", "no plate seen": "no plate in any view",
@@ -28,25 +30,46 @@
   const qs = (o) => Object.entries(o).filter(([, v]) => v !== "" && v != null).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
   const tagClass = (s) => (s || "").startsWith("skipped") ? "skipped" : (s || "").replace(/\W+/g, "-");
   const colour = (c) => c ? `<span class="sw" style="background:${SWATCH[c] || "transparent"}"></span>${esc(c)}` : "";
-  const plateCell = (r) => (r.plate ? `<div class="v-plate">${esc(r.plate)}</div>` : "") +
-    `<span class="tag ${tagClass(r.plate_status)}" title="${esc(STATUS_HELP[r.plate_status] || "")}">${esc(r.plate_status || "-")}</span>`;
-  const seen = (wall, video) => wall ? esc(wall) : (video != null ? `video ${Math.floor(video / 60)}:${String(Math.round(video % 60)).padStart(2, "0")}` : "");
+  const percent = (n) => `${Math.floor((n + Number.EPSILON) * 100)}%`;
+  function plateCell(r) {
+    const score = r.plate_conf != null && r.plate_status !== "no plate seen"
+      ? ` <span class="muted small" title="Plate OCR confidence">${percent(r.plate_conf)}</span>` : "";
+    return (r.plate ? `<div class="v-plate">${esc(r.plate)}</div>` : "") +
+      `<span class="tag ${tagClass(r.plate_status)}" title="${esc(STATUS_HELP[r.plate_status] || "")}">${esc(r.plate_status || "-")}</span>${score}`;
+  }
+  function seen(wall, video) {
+    if (wall) return esc(wall);
+    if (video == null) return "";
+    const seconds = Math.round(video);
+    return `video ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  }
   const gidLink = (g) => g ? `<a class="gid" href="#" data-gid="${esc(g)}" title="Find this vehicle on every camera">G${esc(g)}</a>` : '<span class="muted">-</span>';
 
-  function filterParams(extra = {}) {
-    return { camera_id: S.camera, run_id: S.run, q: S.q, status: S.status, ...extra };
+  function filterParams() {
+    return { camera_id: S.camera, run_id: S.run, q: S.q, cls: S.cls, colour: S.colour, status: S.status,
+             confidence: S.confidence };
   }
 
   async function loadCameras() {
     const d = await api("/api/passed/cameras");
     $("#camera").innerHTML = '<option value="">All cameras</option>' +
       d.items.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}${c.location ? " - " + esc(c.location) : ""} (${esc(c.vehicles)})</option>`).join("");
+    $("#camera").value = S.camera;
+    $("#cls").innerHTML = '<option value="">All vehicles</option>' +
+      d.classes.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+    $("#cls").value = S.cls;
+    $("#colour").innerHTML = '<option value="">All colours</option>' +
+      d.colours.map((c) => `<option value="${esc(c)}">${esc(c[0].toUpperCase() + c.slice(1))}</option>`).join("");
+    $("#colour").value = S.colour;
     S.retention = d.retention_days;
   }
   async function loadRuns() {
-    const sel = $("#run");
-    if (!S.camera) { sel.innerHTML = '<option value="">Latest</option>'; sel.disabled = true; return; }
-    const d = await api("/api/passed/runs?" + qs({ camera_id: S.camera }));
+    const sel = $("#run"), camera = S.camera;
+    sel.innerHTML = camera ? '<option value="">Latest analysis</option>' : '<option value="">All analyses</option>';
+    sel.disabled = true;
+    if (!camera) return;
+    const d = await api("/api/passed/runs?" + qs({ camera_id: camera }));
+    if (camera !== S.camera) return;
     sel.innerHTML = '<option value="">Latest analysis</option><option value="all">All analyses</option>' +
       d.items.map((r) => `<option value="${esc(r.run_id)}">Analysis ${esc(r.run_id)} · ${esc(r.vehicles)} vehicles${r.first_seen ? " · " + esc(r.first_seen) : ""}</option>`).join("");
     sel.disabled = false;
@@ -54,13 +77,19 @@
   }
 
   async function load() {
+    const version = ++loadVersion, filters = filterParams();
+    $("#csv").href = "/api/passed/export.csv?" + qs(filters);
     $("#note").textContent = "Loading…";
+    $("#prev").disabled = $("#next").disabled = true;
     try {
-      const d = await api("/api/passed?" + qs(filterParams({ limit: PAGE, offset: S.offset })));
-      S.items = d.items; S.total = d.total; S.resolvedRun = d.run_id;
+      const d = await api("/api/passed?" + qs({ ...filters, sort: S.sort, limit: PAGE, offset: S.offset }));
+      if (version !== loadVersion) return;
+      S.items = d.items; S.total = d.total;
+      if (S.sel !== null && !S.items.some((r) => r.id === S.sel)) closeDetail();
       render(d);
-    } catch (e) { $("#note").innerHTML = `<span class="err">Could not load the list: ${esc(e.message)}. Try again, or reload the page.</span>`; }
-    $("#csv").href = "/api/passed/export.csv?" + qs(filterParams());
+    } catch (e) {
+      if (version === loadVersion) $("#note").innerHTML = `<span class="err">Could not load the list: ${esc(e.message)}. Try again, or reload the page.</span>`;
+    }
   }
 
   function render(d) {
@@ -68,13 +97,14 @@
       <td class="c-photo">${r.thumb_url ? `<img class="th" loading="lazy" alt="" src="${esc(r.thumb_url)}">` : '<div class="th"></div>'}</td>
       <td class="num" data-label="Vehicle">#${esc(r.track_id)}${S.camera ? "" : ` <span class="muted small">${esc(r.camera_name || "")}</span>`}</td>
       <td data-label="Class">${esc(r.cls)}</td>
+      <td class="num" data-label="Class confidence">${r.class_conf == null ? '<span class="muted">Unknown</span>' : percent(r.class_conf)}</td>
       <td data-label="Colour">${colour(r.colour)}</td>
       <td data-label="Plate">${plateCell(r)}</td>
       <td class="num" data-label="First seen">${seen(r.first_wall, r.first_video_t)}</td>
       <td class="num" data-label="Last seen">${seen(r.last_wall, r.last_video_t)}</td>
       <td data-label="Global id">${gidLink(r.global_id)}</td></tr>`).join("") ||
-      `<tr><td colspan="8" class="muted v-empty" style="padding:16px">${S.q || S.status || S.camera
-        ? "No vehicles match. Clear the search box or choose “All cameras” and “Any” plate status."
+      `<tr><td colspan="9" class="muted v-empty" style="padding:16px">${Object.values(filterParams()).some(Boolean)
+        ? "No vehicles match. Change a filter or select Reset filters."
         : "No passing vehicles are recorded yet. They appear here after a camera or video has been analysed with “Record every passing vehicle” switched on."}</td></tr>`;
     const a = S.total ? S.offset + 1 : 0, b = Math.min(S.total, S.offset + PAGE);
     $("#page-note").textContent = `${a}-${b} of ${S.total}`;
@@ -87,7 +117,7 @@
       `<button type="button" data-status="${esc(k)}" class="${S.status === k ? "on" : ""}" aria-pressed="${S.status === k}" title="${esc(STATUS_HELP[k] || "")}">${esc(k || "-")} ${esc(n)}</button>`).join("");
     const sel = $("#status");
     const keep = S.status;
-    sel.innerHTML = '<option value="">Any</option>' + Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join("") +
+    sel.innerHTML = '<option value="">Any status</option>' + Object.keys(counts).map((k) => `<option value="${esc(k)}">${esc(k)}</option>`).join("") +
       (keep && !(keep in counts) ? `<option value="${esc(keep)}">${esc(keep)}</option>` : "");
     sel.value = keep;
   }
@@ -100,6 +130,7 @@
     box.innerHTML = '<p class="muted small">Loading…</p>';
     try {
       const r = await api(`/api/passed/${id}`);
+      if (S.sel !== id) return;
       box.innerHTML = `<div class="card-head"><h2>Vehicle #${esc(r.track_id)}</h2><span class="spacer"></span>
           <button class="btn small ghost" id="d-close" type="button">Close</button></div>
         ${r.thumb_url ? `<img class="v-detail-img" alt="" src="${esc(r.thumb_url)}">` : ""}
@@ -107,7 +138,8 @@
           <tr><th>Camera</th><td>${esc(r.camera_name || "")}${r.camera_location ? " - " + esc(r.camera_location) : ""}</td></tr>
           <tr><th>Analysis</th><td>${esc(r.run_id ?? "")}</td></tr>
           <tr><th>Class / colour</th><td>${esc(r.cls)} / ${colour(r.colour) || "-"}${r.look_vlm ? ` / ${esc(r.look_vlm)}` : ""}</td></tr>
-          <tr><th>Plate</th><td>${plateCell(r)}${r.plate_px ? `<div class="muted small">widest plate ${esc(r.plate_px)} px, confidence ${esc(r.plate_conf ?? "")}</div>` : ""}</td></tr>
+          <tr><th>Class confidence</th><td>${r.class_conf == null ? "Unknown" : `${percent(r.class_conf)} of tracked frames agreed`}</td></tr>
+          <tr><th>Plate</th><td>${plateCell(r)}${r.plate_px ? `<div class="muted small">Widest plate ${esc(r.plate_px)} px</div>` : ""}</td></tr>
           <tr><th>First seen</th><td>${seen(r.first_wall, r.first_video_t)}</td></tr>
           <tr><th>Last seen</th><td>${seen(r.last_wall, r.last_video_t)}</td></tr>
           <tr><th>Cross-camera ID</th><td>${gidLink(r.global_id)}</td></tr></tbody></table>
@@ -118,7 +150,7 @@
         <div id="look" class="muted small">Searching…</div>`;
       $("#d-close").onclick = closeDetail;
       loadLookalikes(id);
-    } catch (e) { box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+    } catch (e) { if (S.sel === id) box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   }
   function closeDetail() {
     S.sel = null; $("#detail").classList.add("hidden"); $(".v-cols").classList.remove("open");
@@ -169,11 +201,22 @@
   };
 
   // ---- wiring
-  $("#camera").onchange = async (e) => { S.camera = e.target.value; S.run = ""; S.offset = 0; closeDetail(); await loadRuns(); load(); };
-  $("#run").onchange = (e) => { S.run = e.target.value; S.offset = 0; closeDetail(); load(); };
-  $("#status").onchange = (e) => { S.status = e.target.value; S.offset = 0; load(); };
+  const reload = () => { S.offset = 0; load(); };
+  $("#camera").onchange = (e) => {
+    S.camera = e.target.value; S.run = "";
+    loadRuns().catch(() => toast("Could not load the analyses for this camera."));
+    reload();
+  };
+  for (const key of ["run", "cls", "colour", "status", "confidence", "sort"]) {
+    $(`#${key}`).onchange = (e) => { S[key] = e.target.value; reload(); };
+  }
+  $("#reset-filters").onclick = () => {
+    for (const key of ["camera", "run", "q", "cls", "colour", "status", "confidence"]) S[key] = $(`#${key}`).value = "";
+    loadRuns();
+    reload();
+  };
   $("#search").onsubmit = (e) => { e.preventDefault(); S.q = $("#q").value.trim(); S.offset = 0; need(load)(); };
-  $("#find").onclick = () => { S.q = $("#q").value.trim(); need(findAnywhere)(); };
+  $("#find").onclick = () => need(findAnywhere)({ q: $("#q").value.trim() });
   $("#found-close").onclick = () => $("#found-card").classList.add("hidden");
   $("#prev").onclick = () => { S.offset = Math.max(0, S.offset - PAGE); load(); };
   $("#next").onclick = () => { S.offset += PAGE; load(); };
@@ -192,7 +235,7 @@
     const g = e.target.closest("#detail a.gid, #found a.gid");
     if (g) { e.preventDefault(); findAnywhere({ gid: g.dataset.gid, q: "" }); }
     const chip = e.target.closest("#status-chips button");
-    if (chip) { S.status = S.status === chip.dataset.status ? "" : chip.dataset.status; S.offset = 0; load(); }
+    if (chip) { S.status = S.status === chip.dataset.status ? "" : chip.dataset.status; reload(); }
   });
 
   (async () => {

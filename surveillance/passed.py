@@ -143,6 +143,7 @@ CREATE TABLE IF NOT EXISTS passed_vehicles (
     run_id INTEGER,                 -- no foreign key: a deleted run must not silently delete these
     track_id INTEGER NOT NULL,      -- the tracker's own id, unique only within one run of one camera
     cls TEXT DEFAULT '',
+    class_conf REAL,               -- share of tracked frames that agreed with this class
     colour TEXT DEFAULT '',
     first_video_t REAL, last_video_t REAL,      -- seconds on the video clock
     first_wall TEXT DEFAULT '', last_wall TEXT DEFAULT '',   -- camera wall clock, text, as the cases show it
@@ -166,7 +167,11 @@ CREATE INDEX IF NOT EXISTS ix_passed_plate ON passed_vehicles(plate_norm);
 def ensure_schema(store) -> None:
     with store.lock:
         store.db.executescript(SCHEMA)
-        store.db.commit()
+        if not any(r[1] == "class_conf" for r in store.db.execute("PRAGMA table_info(passed_vehicles)")):
+            with store.db:
+                store.db.execute("BEGIN IMMEDIATE")
+                if not any(r[1] == "class_conf" for r in store.db.execute("PRAGMA table_info(passed_vehicles)")):
+                    store.db.execute("ALTER TABLE passed_vehicles ADD COLUMN class_conf REAL")
 
 
 def passed_dir(data_dir) -> Path:
@@ -174,7 +179,7 @@ def passed_dir(data_dir) -> Path:
 
 
 def add_record(store, rec: dict) -> int:
-    cols = ("camera_id", "run_id", "track_id", "cls", "colour", "first_video_t", "last_video_t", "first_wall",
+    cols = ("camera_id", "run_id", "track_id", "cls", "class_conf", "colour", "first_video_t", "last_video_t", "first_wall",
             "last_wall", "first_epoch", "last_epoch", "frames", "width_px", "thumb", "plate_status", "created_at")
     return store.x(f"INSERT INTO passed_vehicles ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                    tuple(rec.get(c) for c in cols))
@@ -311,12 +316,12 @@ class PassedRecorder:
         self.dir.mkdir(parents=True, exist_ok=True)
 
     # -- per frame
-    def observe(self, tid, frame, box, cls, on_road, t, wall_t=None):
+    def observe(self, tid, frame, box, cls, on_road, t, wall_t=None, class_conf=None):
         st = self.state.get(tid)
         if st is None:
             st = self.state[tid] = {"first_t": t, "first_wall": wall_t, "frames": 0, "on_road": False,
                                     "crops": [], "last_sample": -1e9, "width": 0}
-        st.update(last_t=t, last_wall=wall_t, cls=cls, seen=t)
+        st.update(last_t=t, last_wall=wall_t, cls=cls, class_conf=class_conf, seen=t)
         st["frames"] += 1
         st["on_road"] = st["on_road"] or bool(on_road)
         x1, y1, x2, y2 = box
@@ -374,6 +379,7 @@ class PassedRecorder:
         wall = lambda w: (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(w)) if w is not None else "")
         pid = add_record(self.store, {
             "camera_id": self.camera_id, "run_id": self.run_id, "track_id": tid, "cls": st["cls"], "colour": colour,
+            "class_conf": st["class_conf"],
             "first_video_t": round(st["first_t"], 2), "last_video_t": round(st["last_t"], 2),
             "first_wall": wall(st["first_wall"]), "last_wall": wall(st["last_wall"]),
             "first_epoch": st["first_wall"], "last_epoch": st["last_wall"], "frames": st["frames"],

@@ -6,7 +6,7 @@
   <title>Passed vehicles - Traffic Surveillance</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/app.css?v=20261209">
-  <link rel="stylesheet" href="/static/vehicles.css?v=20261209">
+  <link rel="stylesheet" href="/static/vehicles.css?v=20261213">
 </head>
 <body class="vehicles-page">
   <header class="v-top">
@@ -22,8 +22,41 @@
       <h2 id="find-h" class="sr">Search</h2>
       <div class="v-pickers">
         <label>Camera <select id="camera"><option value="">All cameras</option></select></label>
-        <label>Analysis <select id="run" disabled><option value="">Latest</option></select></label>
-        <label>Plate status <select id="status"><option value="">Any</option></select></label>
+        <label>Analysis <select id="run" disabled><option value="">All analyses</option></select></label>
+        <label>Vehicle type <select id="cls"><option value="">All vehicles</option></select></label>
+        <label>Colour <select id="colour"><option value="">All colours</option></select></label>
+        <label>Plate status <select id="status"><option value="">Any status</option></select></label>
+        <label title="Share of tracked frames that agreed with the vehicle class">Class confidence
+          <select id="confidence">
+            <option value="">Any confidence</option>
+            <option value="high">High (90% and above)</option>
+            <option value="medium">Medium (70–89%)</option>
+            <option value="low">Low (below 70%)</option>
+            <option value="unknown">Unknown</option>
+          </select>
+        </label>
+        <label>Sort by
+          <select id="sort">
+            <optgroup label="Time">
+              <option value="first_newest">First seen, newest</option>
+              <option value="first_oldest">First seen, oldest</option>
+              <option value="last_newest">Last seen, newest</option>
+              <option value="last_oldest">Last seen, oldest</option>
+            </optgroup>
+            <optgroup label="Confidence">
+              <option value="confidence_high">Highest class confidence</option>
+              <option value="confidence_low">Lowest class confidence</option>
+              <option value="plate_confidence_high">Highest plate confidence</option>
+              <option value="plate_confidence_low">Lowest plate confidence</option>
+            </optgroup>
+            <optgroup label="Vehicle">
+              <option value="class">Vehicle type, A–Z</option>
+              <option value="colour">Colour, A–Z</option>
+              <option value="vehicle">Vehicle number, lowest</option>
+            </optgroup>
+          </select>
+        </label>
+        <button class="btn ghost" id="reset-filters" type="button">Reset filters</button>
       </div>
       <form id="search" class="v-search" autocomplete="off">
         <input id="q" type="search" maxlength="120" placeholder="Plate, class or colour…" aria-label="Search passed vehicles" aria-describedby="q-tip"
@@ -46,7 +79,7 @@
     <section class="v-cols">
       <div class="card flush v-list-card">
         <table class="list v-table" id="table" aria-label="Passed vehicles">
-          <thead><tr><th>Photo</th><th>Vehicle</th><th>Class</th><th>Colour</th><th>Plate</th><th>First seen</th><th>Last seen</th><th>Cross-camera ID</th></tr></thead>
+          <thead><tr><th>Photo</th><th>Vehicle</th><th>Class</th><th>Class confidence</th><th>Colour</th><th>Plate</th><th>First seen</th><th>Last seen</th><th>Cross-camera ID</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
         <div class="v-pager"><button class="btn small" id="prev" type="button">Previous</button>
@@ -59,6 +92,6 @@
   <div id="toast" class="v-toast hidden" role="status"></div>
   <script src="/static/authgate.js?v=20261209"></script>
   <script src="/static/session.js?v=20261209"></script>
-  <script src="/static/vehicles.js?v=20261209b"></script>
+  <script src="/static/vehicles.js?v=20261213"></script>
 </body>
 </html>

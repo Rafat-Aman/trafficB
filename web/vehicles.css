@@ -6,8 +6,9 @@ body.vehicles-page { min-height: 100vh; }
 .v-top h1 { font-size: 16px; }
 .v-main { max-width: 1200px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .v-main > * { min-width: 0; }
-.v-pickers { display: flex; gap: 12px; flex-wrap: wrap; }
-.v-pickers label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-secondary); min-width: 150px; flex: 1; }
+.v-pickers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
+.v-pickers label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-secondary); min-width: 0; }
+.v-pickers .btn { justify-self: start; }
 .v-search { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .v-search input { flex: 1 1 220px; padding: 9px 12px; font-size: 15px; min-width: 0; }
 .v-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
@@ -16,7 +17,7 @@ body.vehicles-page { min-height: 100vh; }
 .v-chips button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .v-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .v-cols.open { grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); }
-.v-list-card { overflow-x: auto; }
+.card.v-list-card { overflow-x: auto; }
 .v-table { font-size: 13px; }
 .v-table img.th { width: 72px; height: 54px; object-fit: cover; border-radius: 4px; background: var(--surface-3); display: block; }
 .v-table tbody tr { cursor: pointer; }
@@ -43,6 +44,7 @@ body.vehicles-page { min-height: 100vh; }
 a.gid { cursor: pointer; text-decoration: underline; }
 
 @media (max-width: 900px) { .v-cols.open { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 820px) { .v-pickers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Phone width: each row becomes a small card instead of a table that scrolls sideways. */
 @media (max-width: 640px) {
   .v-main { padding: 8px; }
@@ -50,9 +52,10 @@ a.gid { cursor: pointer; text-decoration: underline; }
   .v-table, .v-table tbody, .v-table tr, .v-table td { display: block; width: 100%; }
   .v-table tr { display: grid; grid-template-columns: 76px 1fr; gap: 2px 10px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
   .v-table td { padding: 0 !important; border: 0 !important; }
-  .v-table td.c-photo { grid-row: span 4; }
+  .v-table td.num { white-space: normal; overflow-wrap: anywhere; }
+  .v-table td.c-photo { grid-area: 1 / 1 / span 4; }
+  .v-table td:not(.c-photo, .v-empty) { grid-column: 2; }
   .v-table td[data-label]::before { content: attr(data-label) ": "; color: var(--text-muted); font-size: 11px; }
   .v-table td.c-photo::before { content: none; }
   .v-table td.v-empty { grid-column: 1 / -1; }
-  .v-pickers label { min-width: 100%; }
 }

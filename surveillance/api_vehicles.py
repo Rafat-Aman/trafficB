@@ -10,11 +10,11 @@ Wiring (the only edits server.py needs; see docs/VEHICLES.md):
 Endpoints (staff = controller or admin; drivers get 403 from the server's fail-shut /api guard AND from `require`
 here - do NOT list any of these in DRIVER_API). `/api/vehicles` already belongs to the cross-camera journeys, so
 everything here is under /api/passed.
-    GET  /vehicles                       page
+    GET  /passed                         page
     GET  /api/passed/cameras             cameras with how many passed vehicles each has
     GET  /api/passed/runs?camera_id=     the runs of one camera that have records, newest first
     GET  /api/passed                     the list. camera_id, run_id (default: the camera's newest run; "all" for every
-                                         run), q (free text), plate, cls, colour, gid, since, until, status, limit, offset
+                                         run), q, plate, cls, colour, gid, since, until, status, confidence, sort, limit, offset
     GET  /api/passed/export.csv          the same filter, streamed as CSV (audited)
     GET  /api/passed/find                across the network by gid / plate / colour / cls / q, each with where it was last seen
     GET  /api/passed/{id}                one vehicle: the record, its sighting and its journey if linked
@@ -58,6 +58,12 @@ FROM_WHERE = " FROM passed_vehicles p"
 
 _GID = re.compile(r"^g(?:id)?[:#]?(\d+)$", re.I)
 _TID = re.compile(r"^(?:#|id:|t:|track:)(\d+)$", re.I)
+CONFIDENCE_FILTERS = {
+    "high": ("p.class_conf >= ?", (0.9,)),
+    "medium": ("p.class_conf >= ? AND p.class_conf < ?", (0.7, 0.9)),
+    "low": ("p.class_conf < ?", (0.7,)),
+    "unknown": ("p.class_conf IS NULL", ()),
+}
 
 
 def to_epoch(value, name) -> Optional[float]:
@@ -79,7 +85,7 @@ def like(text: str) -> str:
 
 
 def build_filter(store, *, camera_id=None, run_id=None, q=None, plate=None, cls=None, colour=None, gid=None,
-                 since=None, until=None, status=None, newest_run=True) -> tuple:
+                 since=None, until=None, status=None, confidence=None, newest_run=True) -> tuple:
     """(where sql, args, resolved run id). Every part is a bound parameter; nothing typed by a user reaches the SQL."""
     where, args = [], []
     run = None
@@ -115,6 +121,12 @@ def build_filter(store, *, camera_id=None, run_id=None, q=None, plate=None, cls=
     if status:
         where.append("p.plate_status=?")
         args.append(status)
+    if confidence:
+        if confidence not in CONFIDENCE_FILTERS:
+            raise HTTPException(400, "Unknown class confidence filter")
+        clause, values = CONFIDENCE_FILTERS[confidence]
+        where.append(clause)
+        args.extend(values)
     if gid not in (None, ""):
         where.append(f"(p.camera_id, p.run_id, p.track_id) IN (SELECT t.camera_id, t.run_id, t.track_id FROM tracklets t"
                      " WHERE t.global_id=?)")
@@ -157,7 +169,32 @@ def _int(v, name):
         raise HTTPException(400, f"{name} must be a number") from None
 
 
-ORDER = " ORDER BY COALESCE(p.first_epoch, p.created_at) DESC, p.id DESC"
+FIRST_SEEN = "COALESCE(p.first_epoch, p.created_at)"
+ORDER = f" ORDER BY {FIRST_SEEN} DESC, p.id DESC"
+TIME_SORTS = {
+    "first_newest": ("first", "DESC"), "first_oldest": ("first", "ASC"),
+    "last_newest": ("last", "DESC"), "last_oldest": ("last", "ASC"),
+}
+OTHER_SORTS = {
+    "confidence_high": "p.class_conf DESC NULLS LAST",
+    "confidence_low": "p.class_conf ASC NULLS LAST",
+    "plate_confidence_high": "CASE WHEN p.plate_status != 'no plate seen' THEN p.plate_conf END DESC NULLS LAST",
+    "plate_confidence_low": "CASE WHEN p.plate_status != 'no plate seen' THEN p.plate_conf END ASC NULLS LAST",
+    "class": "p.cls COLLATE NOCASE",
+    "colour": "p.colour COLLATE NOCASE",
+    "vehicle": "p.track_id",
+}
+
+
+def list_order(sort, run):
+    if sort in TIME_SORTS:
+        stamp, direction = TIME_SORTS[sort]
+        # Video offsets share a clock within one analysis. Across analyses, use wall time or recording time.
+        video = f"p.{stamp}_video_t, " if run is not None else ""
+        return f" ORDER BY COALESCE(p.{stamp}_epoch, {video}p.created_at) {direction}, p.id {direction}"
+    if sort in OTHER_SORTS:
+        return f" ORDER BY {OTHER_SORTS[sort]}, {FIRST_SEEN} DESC, p.id DESC"
+    raise HTTPException(400, "Unknown vehicle sort")
 
 
 def public(row: dict) -> dict:
@@ -213,10 +250,13 @@ def make_router(store, current_user, require, controller: str = "controller", ad
 
     @router.get("/api/passed/cameras")
     def cameras(user=Depends(staff)):
-        return {"items": store.q(
+        items = store.q(
             "SELECT c.id, c.name, c.location, COUNT(p.id) AS vehicles, MAX(p.run_id) AS latest_run"
-            " FROM cameras c LEFT JOIN passed_vehicles p ON p.camera_id=c.id GROUP BY c.id ORDER BY c.id"),
-            "retention_days": pv.retention_days()}
+            " FROM cameras c LEFT JOIN passed_vehicles p ON p.camera_id=c.id GROUP BY c.id ORDER BY c.id")
+        classes = store.q("SELECT MIN(cls) AS cls FROM passed_vehicles WHERE cls != ''"
+                          " GROUP BY LOWER(cls) ORDER BY LOWER(cls)")
+        return {"items": items, "classes": [r["cls"] for r in classes], "colours": sorted((*pv.COLOURS, pv.MIXED)),
+                "retention_days": pv.retention_days()}
 
     @router.get("/api/passed/runs")
     def runs(camera_id: int, user=Depends(staff)):
@@ -225,21 +265,24 @@ def make_router(store, current_user, require, controller: str = "controller", ad
             " r.started_at, r.mode, r.status FROM passed_vehicles p LEFT JOIN runs r ON r.id=p.run_id"
             " WHERE p.camera_id=? GROUP BY p.run_id ORDER BY p.run_id DESC LIMIT 100", (camera_id,))}
 
-    def filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, newest_run=True):
+    def filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status, *, confidence=None):
         return build_filter(store, camera_id=camera_id, run_id=run_id, q=q, plate=plate, cls=cls, colour=colour,
-                            gid=gid, since=since, until=until, status=status, newest_run=newest_run)
+                            gid=gid, since=since, until=until, status=status, confidence=confidence)
 
     @router.get("/api/passed")
     def listing(camera_id: Optional[int] = None, run_id: Optional[str] = None, q: Optional[str] = None,
                 plate: Optional[str] = None, cls: Optional[str] = None, colour: Optional[str] = None,
                 gid: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,
-                status: Optional[str] = None, limit: int = Query(100, ge=1, le=MAX_LIMIT),
+                status: Optional[str] = None, confidence: Optional[str] = None, sort: Optional[str] = None,
+                limit: int = Query(100, ge=1, le=MAX_LIMIT),
                 offset: int = Query(0, ge=0), user=Depends(staff)):
-        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status)
+        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status,
+                                   confidence=confidence)
+        order = list_order(sort, run) if sort else ORDER
         total = store.q("SELECT COUNT(*) AS n" + FROM_WHERE + where, args)[0]["n"]
-        rows = store.q(BASE + where + ORDER + " LIMIT ? OFFSET ?", (*args, limit, offset))
+        rows = store.q(BASE + where + order + " LIMIT ? OFFSET ?", (*args, limit, offset))
         # how the plates of this selection came out, ignoring a status filter so the chips stay clickable
-        w2, a2, _ = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, None)
+        w2, a2, _ = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, None, confidence=confidence)
         counts = {r["plate_status"]: r["n"] for r in store.q(
             "SELECT plate_status, COUNT(*) AS n" + FROM_WHERE + w2 + " GROUP BY plate_status", a2)}
         return {"items": [public(r) for r in rows], "total": total, "limit": limit, "offset": offset,
@@ -249,8 +292,9 @@ def make_router(store, current_user, require, controller: str = "controller", ad
     def export(camera_id: Optional[int] = None, run_id: Optional[str] = None, q: Optional[str] = None,
                plate: Optional[str] = None, cls: Optional[str] = None, colour: Optional[str] = None,
                gid: Optional[str] = None, since: Optional[str] = None, until: Optional[str] = None,
-               status: Optional[str] = None, user=Depends(staff)):
-        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status)
+               status: Optional[str] = None, confidence: Optional[str] = None, user=Depends(staff)):
+        where, args, run = filters(camera_id, run_id, q, plate, cls, colour, gid, since, until, status,
+                                   confidence=confidence)
         store.audit(user, "passed.export", "passed_vehicles", "", f"camera {camera_id} run {run} q={q!r} plate={plate!r}",
                     user.get("address", ""))
 

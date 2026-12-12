@@ -264,6 +264,14 @@ class RecorderTests(Base):
         self.assertLessEqual(max(img.shape[:2]), 160)
         self.assertEqual(r["plate_status"], pv.PENDING)
 
+    def test_older_database_keeps_vehicles_with_unknown_class_confidence(self):
+        old = self.rec()
+        self.store.x("ALTER TABLE passed_vehicles DROP COLUMN class_conf")
+        pv.ensure_schema(self.store)
+        pv.ensure_schema(self.store)
+        new = self.rec(track_id=2, class_conf=0.9)
+        self.assertEqual([(r["id"], r["class_conf"]) for r in self.rows()], [(old, None), (new, 0.9)])
+
     def test_flicker_and_off_road_vehicles_are_not_recorded(self):
         rec = self.recorder(FakeWorker())
         self.finish(rec, self.drive(rec, 1, frames=3))                     # fewer than min_frames
@@ -440,6 +448,37 @@ class SearchTests(HttpBase):
         self.assertEqual(self.get("/api/passed?run_id=all&limit=2&offset=4")["items"].__len__(), 1)
         self.assertEqual(self.get("/api/passed?run_id=all&status=read")["plate_status_counts"]["partial"], 1)
 
+    def test_class_confidence_combines_with_vehicle_filters(self):
+        for pid, conf in ((self.a, 0.9), (self.b, 0.89), (self.c, 0.69), (self.new_run, 0.7)):
+            self.store.x("UPDATE passed_vehicles SET class_conf=? WHERE id=?", (conf, pid))
+        high = self.get("/api/passed?cls=car&colour=white&confidence=high&status=read")
+        self.assertEqual([(r["id"], r["class_conf"]) for r in high["items"]], [(self.a, 0.9)])
+        self.assertEqual(high["plate_status_counts"], {"read": 1})
+        self.assertEqual(self.ids("confidence=medium"), sorted([self.b, self.new_run]))
+        self.assertEqual(self.ids("confidence=low"), [self.c])
+        self.assertEqual(self.ids("confidence=unknown"), [self.old])
+        self.assertEqual(self.get("/api/passed/cameras")["classes"], ["Bus", "Car", "Motorbike"])
+
+    def test_sorts_before_pagination_and_puts_missing_confidence_last(self):
+        for pid, conf in ((self.a, 0.9), (self.b, 0.6), (self.c, 0.9), (self.old, 0.95)):
+            self.store.x("UPDATE passed_vehicles SET class_conf=? WHERE id=?", (conf, pid))
+        pv.set_plate(self.store, self.new_run, pv.NO_PLATE, conf=0.0)
+        for sort, want in (("confidence_high", [self.old, self.c, self.a, self.b, self.new_run]),
+                           ("confidence_low", [self.b, self.c, self.a, self.old, self.new_run]),
+                           ("plate_confidence_low", [self.c, self.a, self.new_run, self.b, self.old])):
+            actual = [r["id"] for offset in (0, 2, 4) for r in
+                      self.get(f"/api/passed?sort={sort}&limit=2&offset={offset}")["items"]]
+            self.assertEqual(actual, want)
+        self.assertEqual(self.call("/api/passed?sort=arbitrary")[0], 400)
+
+    def test_first_and_last_seen_sorts_use_the_video_clock_in_an_analysis(self):
+        first = self.rec(run_id=3, first_epoch=None, last_epoch=None, first_video_t=1, last_video_t=4, created_at=NOW + 10)
+        second = self.rec(run_id=3, first_epoch=None, last_epoch=None, first_video_t=2, last_video_t=3, created_at=NOW + 5)
+        for sort, want in (("first_newest", [second, first]), ("first_oldest", [first, second]),
+                           ("last_newest", [first, second]), ("last_oldest", [second, first])):
+            rows = self.get(f"/api/passed?camera_id={self.cam}&sort={sort}")["items"]
+            self.assertEqual([r["id"] for r in rows], want)
+
     def test_nothing_server_side_leaks(self):
         item = self.get("/api/passed?run_id=all")["items"][0]
         self.assertNotIn("thumb", item)
@@ -517,9 +556,10 @@ class CsvTests(HttpBase):
         self.assertEqual(self.store.audit_trail("passed_vehicles")[0]["action"], "passed.export")
 
     def test_csv_uses_the_same_filter(self):
-        self.rec(track_id=1, cls="Bus")
-        self.rec(track_id=2, cls="Car")
-        _, _, body = asgi_call(self.app, "GET", "/api/passed/export.csv?run_id=all&cls=bus", {"x-role": "admin"})
+        self.rec(track_id=1, cls="Bus", class_conf=0.9)
+        self.rec(track_id=2, cls="Car", class_conf=0.95)
+        self.rec(track_id=3, cls="Bus", class_conf=0.8)
+        _, _, body = asgi_call(self.app, "GET", "/api/passed/export.csv?run_id=all&cls=bus&confidence=high", {"x-role": "admin"})
         self.assertEqual(len(list(csv.reader(io.StringIO(body.decode().lstrip("﻿"))))), 2)
 
 
@@ -653,6 +693,8 @@ class PipelineSeamTests(Base):
         rec.run_id = 3
         p, ref = self.make(rec)
         for i in range(8):
+            if i >= 6:
+                self.det.boxes = [((480.0, 300.0, 640.0, 390.0), 1, "MPV")]
             p.process(self.cm.view(ref, self.cm.similarity(0, 0), seed=i), i * 0.1)
         self.assertEqual(self.store.q("SELECT * FROM passed_vehicles"), [])         # still in view
         self.det.boxes = []
@@ -660,6 +702,7 @@ class PipelineSeamTests(Base):
             p.process(self.cm.view(ref, self.cm.similarity(0, 0), seed=i), i * 0.1)
         (r,) = self.store.q("SELECT * FROM passed_vehicles")
         self.assertEqual((r["camera_id"], r["run_id"], r["track_id"], r["cls"]), (self.cam, 3, 1, "Car"))
+        self.assertEqual(r["class_conf"], 0.75)
         self.assertEqual(r["plate_status"], pv.NOT_READ)
 
     def test_a_fault_in_the_recorder_does_not_stop_the_rules(self):

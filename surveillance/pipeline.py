@@ -194,6 +194,7 @@ class Pipeline:
             votes[cname] += 1
             major, n_major = votes.most_common(1)[0]
             n = sum(votes.values())
+            purity = n_major / n
             self.last_seen[tid] = t
             trail = self.trails[tid]
             trail.append((t, point[0], point[1]))
@@ -218,7 +219,7 @@ class Pipeline:
             if self.plates is not None and road is not None and major in MOTORISED and by2 < y1 - 2:
                 self.plates.observe(tid, frame, box, t)
             if self.passed is not None:
-                self._passed_call("observe", tid, frame, box, major, road is not None, t, wall_t)
+                self._passed_call("observe", tid, frame, box, major, road is not None, t, wall_t, purity)
             if self.tracklets is not None and road is not None:
                 # the reference line each vehicle's crossing is timed at: the middle of the stretch of this
                 # zone where positions are reliable, so every vehicle is measured at the same place
@@ -226,7 +227,7 @@ class Pipeline:
                 tracklet_rows.append((tid, box, major, road, xy, kph, heading, y_ref))
             if n >= self.min_frames:
                 observations.append(Observation(
-                    tid=tid, frame_idx=self.frames, time_s=t, cls=major, purity=n_major / n, n_frames=n,
+                    tid=tid, frame_idx=self.frames, time_s=t, cls=major, purity=purity, n_frames=n,
                     bbox=box, point=point, road=road, xy=xy, kph=kph, section=section,
                     areas=frozenset() if view_lost else self.camera.areas_at(point), heading=heading,
                     xy_coarse=coarse))
