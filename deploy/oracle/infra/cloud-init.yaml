@@ -1,0 +1,33 @@
+#cloud-config
+# trafficbd-web, first boot (deploy/oracle/infra/create.sh). Oracle's Ubuntu images ship a host firewall that rejects
+# everything except SSH: open HTTP and HTTPS (the load balancer forwards them here; the VM has no public IP) and keep
+# that across reboots. Install security updates automatically and reboot for them at 03:30 Dhaka time when needed.
+package_update: true
+packages:
+  - unattended-upgrades
+  - netfilter-persistent
+  - iptables-persistent
+write_files:
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/apt/apt.conf.d/52trafficbd-reboot
+    content: |
+      // kernel and libc updates need a reboot; do it at night (the VM's clock is UTC: 21:30 UTC = 03:30 Dhaka)
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "21:30";
+runcmd:
+  - - sh
+    - -c
+    - |
+      set -e
+      for p in 80 443; do
+        if ! iptables -C INPUT -p tcp -m state --state NEW -m tcp --dport "$p" -j ACCEPT 2>/dev/null; then
+          n="$(iptables -L INPUT --line-numbers -n | awk '$2 == "REJECT" {print $1; exit}')"
+          if [ -n "$n" ]; then iptables -I INPUT "$n" -p tcp -m state --state NEW -m tcp --dport "$p" -j ACCEPT
+          else iptables -A INPUT -p tcp -m state --state NEW -m tcp --dport "$p" -j ACCEPT; fi
+        fi
+      done
+      netfilter-persistent save
+      systemctl enable --now unattended-upgrades
