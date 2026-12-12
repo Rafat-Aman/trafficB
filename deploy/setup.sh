@@ -264,12 +264,13 @@ UMask=0077"
 # An earlier version of this script copied the database with Litestream 0.5.20, whose S3 client Oracle's S3 API
 # refuses (SignatureDoesNotMatch on every request). The copy is now a consistent SQLite snapshot every 15 minutes
 # (tools/objstore_sync.py db-snapshot) through the same S3 client as the backups. Remove the old setup if present.
-if [[ -f /etc/systemd/system/dhaka-traffic-litestream.service || -f "$LS_CONF" ]] || dpkg -s litestream >/dev/null 2>&1; then
+ls_installed() { dpkg-query -W -f='${Status}' litestream 2>/dev/null | grep -q 'ok installed'; }
+if [[ -f /etc/systemd/system/dhaka-traffic-litestream.service || -f "$LS_CONF" ]] || ls_installed; then
     step "Removing the earlier Litestream database copy"
     sudo systemctl disable --now dhaka-traffic-litestream litestream 2>/dev/null || true
     sudo rm -f /etc/systemd/system/dhaka-traffic-litestream.service "$LS_CONF"
     rm -rf "$DATA/.surveillance.db-litestream" "$DATA/surveillance.db-litestream"      # its local state, if any
-    if dpkg -s litestream >/dev/null 2>&1; then sudo dpkg -r litestream >/dev/null; fi
+    if dpkg-query -W litestream >/dev/null 2>&1; then sudo dpkg -P litestream >/dev/null; fi    # purge: no leftover config
     sudo systemctl daemon-reload
 fi
 
