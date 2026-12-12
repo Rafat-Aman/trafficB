@@ -178,6 +178,8 @@ async def lifespan(_app):
     storage.queue.start()           # ingest queue: runs uploaded videos max_parallel at a time
     pay.mailer.start()              # sends (or files in the outbox) notices and receipts, retrying failures
     vehicles.purge.start()          # daily: passed-vehicle records older than PASSED_RETENTION_DAYS go
+    # a passed-vehicle bundle left in <data>/import/ (tools/passed_import.py), unless that file is already loaded
+    loop_ref["passed_import"] = asyncio.get_running_loop().run_in_executor(None, vehicles.load_pending)
     if gpu_jobs.configured():
         gpu.start()                 # polls Runpod every 15 s, imports results, removes expired uploads
     yield

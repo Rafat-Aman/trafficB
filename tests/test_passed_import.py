@@ -18,8 +18,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from surveillance import passed as pv, passed_import as PI  # noqa: E402
+from fastapi import FastAPI  # noqa: E402
+
+from surveillance import api_vehicles, passed as pv, passed_import as PI  # noqa: E402
 from surveillance.store import Store  # noqa: E402
+from tests.test_citation import asgi_call  # noqa: E402
+from tests.test_map import FakeAuth  # noqa: E402
 
 DHAKA = PI.DHAKA
 
@@ -311,6 +315,106 @@ class LoadTests(Scratch):
         path.write_bytes(b"garbage")                                        # a bad file is logged, never raised
         self.assertIsNone(PI.load_pending(self.store, self.data, log=self.log.append))
         self.assertIn("not loaded", self.log[-1])
+
+
+class HttpTests(Scratch):
+    """The page's API over imported rows: filters, pictures, journeys, and the administrator's import."""
+
+    def setUp(self):
+        super().setUp()
+        self.b = self.bundle()
+        self.raw = gzip.compress(json.dumps(self.b).encode())
+        web = self.root / "web"
+        web.mkdir()
+        (web / "vehicles.html").write_text("<html>passed</html>")
+        fa = FakeAuth()
+        self.app = FastAPI()
+        self.app.include_router(api_vehicles.build(self.store, self.data, fa.current_user, fa.require, web_dir=web).router)
+        self.cam = self.store.add_camera("Farmgate", "file", "/x.mp4", "")
+        pv.add_record(self.store, {"camera_id": self.cam, "run_id": 1, "track_id": 1, "cls": "Car", "thumb": "",
+                                   "plate_status": pv.NOT_READ, "created_at": 1.0, "first_epoch": 1.7e9})
+
+    def call(self, method, path, role="controller", body=b""):
+        status, hdrs, out = asgi_call(self.app, method, path, {"x-role": role} if role else {}, body)
+        return status, (json.loads(out) if "json" in hdrs.get("content-type", "") else out)
+
+    def get(self, path, role="controller"):
+        status, body = self.call("GET", path, role)
+        self.assertEqual(status, 200, body)
+        return body
+
+    def load(self):
+        status, out = self.call("POST", "/api/passed/import", "admin", self.raw)
+        self.assertEqual(status, 200, out)
+        return out
+
+    def test_only_an_administrator_imports_and_it_is_audited(self):
+        for role, want in ((None, 401), ("driver", 403), ("controller", 403)):
+            self.assertEqual(self.call("POST", "/api/passed/import", role, self.raw)[0], want, role)
+            self.assertEqual(self.call("GET", "/api/passed/import", role)[0], want, role)
+        status, dry = self.call("POST", "/api/passed/import?dry_run=true", "admin", self.raw)
+        self.assertEqual((status, dry["dry_run"]), (200, True))
+        self.assertEqual(self.get("/api/passed/facets")["total"], 1)       # nothing written by the dry run
+        out = self.load()
+        self.assertEqual(sum(d["inserted"] for d in out["datasets"]), sum(len(d["rows"]) for d in self.b["datasets"]))
+        self.assertEqual(sum(d["inserted"] for d in self.load()["datasets"]), 0)       # again: nothing changes
+        audit = [a for a in self.store.audit_trail() if a["action"] == "passed.import"]
+        self.assertEqual(len(audit), 2)
+        st = self.get("/api/passed/import", "admin")
+        self.assertEqual(len(st["imports"]), len(self.b["datasets"]))
+        self.assertIsNone(st["pending"])
+        self.assertEqual(self.call("POST", "/api/passed/import", "admin", b"not a bundle")[0], 400)
+        self.assertEqual(self.call("POST", "/api/passed/import", "admin")[0], 404)      # empty body, no waiting file
+        PI.pending_path(self.data).parent.mkdir(parents=True)
+        PI.pending_path(self.data).write_bytes(self.raw)                  # the very file already loaded
+        self.assertTrue(self.get("/api/passed/import", "admin")["pending"]["loaded"])
+        self.assertEqual(self.call("POST", "/api/passed/import", "admin")[0], 200)      # the waiting file
+
+    def test_places_days_and_classes_to_filter_by(self):
+        self.load()
+        f = self.get("/api/passed/facets")
+        keys = {p["key"]: p for p in f["places"]}
+        self.assertEqual(keys["place:Kuril footbridge"]["vehicles"], 2)
+        self.assertEqual(keys[f"cam:{self.cam}"]["name"], "Farmgate")
+        self.assertIn({"day": "2026-12-11", "n": 4}, f["days"])
+        self.assertEqual(f["linked_vehicles"], 3)
+        rows = self.get("/api/passed?place=" + "place:Kuril%20footbridge".replace(" ", "%20"))["items"]
+        self.assertEqual({r["camera_name"] for r in rows}, {"Kuril footbridge"})
+        self.assertEqual(self.get("/api/passed?day=2026-12-11")["total"], 4)
+        self.assertEqual(self.get("/api/passed?day=2026-11-16&cls=car")["total"], 2)
+        self.assertEqual(self.get("/api/passed?q=3456")["total"], 2)       # plate digits, at both cameras
+        self.assertEqual(self.get(f"/api/passed?place=cam:{self.cam}")["total"], 1)
+        self.assertEqual(self.call("GET", "/api/passed?day=yesterday")[0], 400)
+        self.assertEqual(self.call("GET", "/api/passed?place=nowhere")[0], 400)
+        r = rows[0]
+        for hidden in ("thumb", "plate_img", "plate_norm", "import_key", "thumb_area"):
+            self.assertNotIn(hidden, r)
+
+    def test_pictures_and_the_same_vehicle_at_the_other_camera(self):
+        self.load()
+        corridor_view = self.data / "corridor" / "view" / "thumbs" / "K1"
+        corridor_view.mkdir(parents=True)
+        (corridor_view / "5_0.jpg").write_bytes(jpeg())
+        k = self.get("/api/passed?q=3456&place=place:Kuril%20footbridge")["items"][0]
+        self.assertEqual(self.call("GET", k["thumb_url"])[0], 200)        # the corridor's own thumbnail
+        self.assertEqual(self.call("GET", k["plate_img_url"])[0], 200)    # the imported plate picture
+        self.assertEqual(self.call("GET", k["plate_img_url"], "driver")[0], 403)
+        d = self.get(f"/api/passed/{k['id']}")
+        self.assertEqual([x["place"] for x in d["sightings"]], ["Kuril footbridge", "Shewra footbridge"])
+        self.assertEqual(d["sightings"][1]["plate_en"], "DHAKA METRO-? 12-3456")
+        found = self.get("/api/passed/find?q=3456")["items"]
+        self.assertEqual(len(found), 1)                                     # one vehicle, two cameras
+        self.assertEqual((found[0]["cameras"], found[0]["last_seen"]["camera_name"]), (2, "Shewra footbridge"))
+        missing = self.get("/api/passed?place=place:Shewra%20footbridge&q=cng")["items"][0]
+        self.assertEqual(self.call("GET", f"/api/passed/{missing['id']}/thumb")[0], 404)
+
+    def test_csv_carries_place_and_vehicle(self):
+        self.load()
+        status, body = self.call("GET", "/api/passed/export.csv?place=place:Kuril%20footbridge")
+        self.assertEqual(status, 200)
+        lines = body.decode("utf-8-sig").strip().splitlines()
+        self.assertTrue(lines[0].endswith("source,recording,vehicle_ref,speed_kmh"))
+        self.assertEqual(len(lines), 3)
 
 
 if __name__ == "__main__":
