@@ -22,7 +22,7 @@
                  ["V11", "Near-collision"], ["V12", "No indicator"], ["V13", "Prohibited turn"]];
   const bell = (n, centre, spread, total) => Array.from({ length: n }, (_, i) => Math.max(0, Math.round(total * Math.exp(-((i - centre) ** 2) / (2 * spread * spread)) + rnd() * 4)));
 
-  // an invented answer, shaped like GET /api/dashboard
+  // an invented answer, shaped like the server's dashboard answer (surveillance/api_dashboard.py)
   function data() {
     seed = 0x5eed;
     const minutes = Array.from({ length: 22 }, (_, i) => `08:${String(i).padStart(2, "0")}`);
