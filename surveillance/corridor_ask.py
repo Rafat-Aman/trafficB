@@ -1284,10 +1284,11 @@ double-decker bus, CNG auto-rickshaw, leguna, motorbike, bicycle, rickshaw, truc
   riders: for a two-wheeler, how many people are on it, else null
   notable: anything else that would help find it again (roof rack, advertising wrap, damage, open door...) or ""
   summary: at most 15 words
-The detector's class is given as a hint and can be wrong. If one vehicle's pictures seem to show different \
-vehicles, describe the first picture.
-Reply with one JSON object only: {"vehicles": [{"id": 0, "type": "", "colours": "", "markings": "", "load": "", \
-"riders": null, "notable": "", "summary": ""}]} with one entry per vehicle, in the order given."""
+Each vehicle is labelled V1, V2, ... before its pictures, with the detector's class, which is a hint and can be \
+wrong. If one vehicle's pictures seem to show different vehicles, describe the first picture.
+Reply with one JSON object only, one entry per vehicle in the order given, "id" being its label and "detector" the \
+class given with it: {"vehicles": [{"id": "V1", "detector": "Bus", "type": "", "colours": "", "markings": "", \
+"load": "", "riders": null, "notable": "", "summary": ""}]}"""
 
 
 def _crops_for(c, v, n=2):
@@ -1308,37 +1309,41 @@ def _crops_for(c, v, n=2):
 
 
 def describe_batch(c, vs) -> tuple:
+    """-> ({vehicle id: description}, call info). Vehicles are labelled V1, V2, ... in the request and Qwen must
+    echo each label with the detector class sent with it: an entry whose label or class does not match what was
+    sent under that label is dropped (Qwen has numbered vehicles by position instead of by the id it was given)."""
     content = [Q.text_part(DESCRIBE_PROMPT)]
     sent = []
     for v in vs:
-        crops = _crops_for(c, v)
+        crops = [(rel, cam, _read(c, rel)) for rel, cam in _crops_for(c, v)]
+        crops = [x for x in crops if x[2]]
         if not crops:
             continue
-        content.append(Q.text_part(f"Vehicle id {v['id']} (detector: {v['cls']}):"))
-        for rel, cam in crops:
-            data = _read(c, rel)
-            if data:
-                content.append(Q.image_part(data))
-        sent.append((v, [rel for rel, _ in crops]))
+        content.append(Q.text_part(f"V{len(sent) + 1} (detector: {v['cls']}):"))
+        for _, _, data in crops:
+            content.append(Q.image_part(data))
+        sent.append((v, [rel for rel, _, _ in crops]))
     if not sent:
         return {}, {"error": "no pictures", "tokens_in": 0, "tokens_out": 0}
-    r = Q.chat([{"role": "user", "content": content}], max_tokens=120 * len(sent) + 80, temperature=0.1, timeout=120)
+    r = Q.chat([{"role": "user", "content": content}], max_tokens=130 * len(sent) + 80, temperature=0.1, timeout=120)
     if r["error"]:
         return {}, r
     obj = Q.json_object(r["text"]) or {}
-    got = {}
-    by_id = {v["id"]: rels for v, rels in sent}
+    got, mismatched = {}, 0
     for item in obj.get("vehicles") or []:
-        try:
-            vid = int(item.get("id"))
-        except (TypeError, ValueError):
+        if not isinstance(item, dict):
             continue
-        if vid not in by_id:
+        m = re.fullmatch(r"\s*V(\d+)\s*", str(item.get("id") or ""))
+        i = int(m.group(1)) - 1 if m else -1
+        if not 0 <= i < len(sent) or str(item.get("detector") or "").strip().lower() != sent[i][0]["cls"].lower():
+            mismatched += 1
             continue
+        v, rels = sent[i]
         clean = {k: str(item.get(k) or "").strip()[:160] for k in ("type", "colours", "markings", "load", "notable", "summary")}
         clean["riders"] = item.get("riders") if isinstance(item.get("riders"), int) and not isinstance(item.get("riders"), bool) else None
-        clean.update(crops=by_id[vid], model=r["model"])
-        got[vid] = clean
+        clean.update(crops=rels, model=r["model"])
+        got[v["id"]] = clean
+    r = dict(r, mismatched=mismatched)
     return got, r
 
 
@@ -1358,6 +1363,7 @@ def describe_all(view_dir, extra_dir, limit=0, batch=6, workers=3, redo=False, l
         doc = {"vehicles": {}, "usage": {"calls": 0, "tokens_in": 0, "tokens_out": 0, "failed_calls": 0}}
     done = doc.setdefault("vehicles", {})
     usage = doc.setdefault("usage", {"calls": 0, "tokens_in": 0, "tokens_out": 0, "failed_calls": 0})
+    usage.setdefault("mismatched", 0)
     todo = [v for v in c.vehicles if redo or str(v["id"]) not in done]
     if limit:
         todo = todo[:limit]
@@ -1372,6 +1378,7 @@ def describe_all(view_dir, extra_dir, limit=0, batch=6, workers=3, redo=False, l
             usage["calls"] += 1
             usage["tokens_in"] += int(r.get("tokens_in") or 0)
             usage["tokens_out"] += int(r.get("tokens_out") or 0)
+            usage["mismatched"] += int(r.get("mismatched") or 0)
             if r.get("error"):
                 usage["failed_calls"] += 1
                 log(f"[describe] a call failed: {r['error']}")

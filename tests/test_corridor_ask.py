@@ -344,6 +344,48 @@ class QwenTests(Scratch):
             self.assertIn("no answer from Qwen", Q.chat([{"role": "user", "content": "hi"}])["error"])
 
 
+class DescribeTests(Scratch):
+    def reply(self, entries):
+        def post(url, headers, body, timeout):
+            self.sent = json.loads(body)
+            return completion(json.dumps({"vehicles": entries}), tin=900, tout=400)
+        return post
+
+    def test_labels_and_classes_must_match_what_was_sent(self):
+        vs = [self.c.by_id[1], self.c.by_id[2], self.c.by_id[3]]          # Car, Bus, Bus
+        entries = [{"id": "V1", "detector": "Car", "type": "sedan car", "summary": "grey sedan"},
+                   {"id": "V2", "detector": "Car", "type": "city bus", "summary": "shifted: V2 was sent as a Bus"},
+                   {"id": 3, "detector": "Bus", "type": "city bus", "summary": "numbered, not labelled"},
+                   {"id": "V9", "detector": "Bus", "summary": "no such label"}]
+        self.qwen(self.reply(entries))
+        got, info = CA.describe_batch(self.c, vs)
+        self.assertEqual(list(got), [1])
+        self.assertEqual(got[1]["summary"], "grey sedan")
+        self.assertEqual(len(got[1]["crops"]), 2)                       # two of its three crops, largest first
+        self.assertTrue(set(got[1]["crops"]) <= {s["crop"] for s in self.c.by_id[1]["sightings"]})
+        self.assertEqual(info["mismatched"], 3)
+        labels = [p["text"] for p in self.sent["messages"][0]["content"] if p["type"] == "text"][1:]
+        self.assertEqual(labels, ["V1 (detector: Car):", "V2 (detector: Bus):", "V3 (detector: Bus):"])
+
+    def test_describe_all_is_resumable_and_searchable(self):
+        def post(url, headers, body, timeout):
+            texts = [p["text"] for p in json.loads(body)["messages"][0]["content"] if p["type"] == "text"][1:]
+            out = []
+            for t in texts:
+                label, cls = t.split(" (detector: ")
+                out.append({"id": label, "detector": cls.rstrip("):"), "type": cls.rstrip("):").lower(),
+                            "markings": "company name in Bangla" if cls.startswith("Bus") else "", "summary": "x"})
+            return completion(json.dumps({"vehicles": out}))
+        self.qwen(post)
+        res = CA.describe_all(self.view, self.extra, batch=4, workers=2, log=lambda *a: None)
+        self.assertEqual((res["described_total"], res["usage"]["mismatched"]), (6, 0))
+        again = CA.describe_all(self.view, self.extra, log=lambda *a: None)
+        self.assertEqual(again["described_now"], 0)
+        c = CA.load(self.view, self.extra)
+        r = CA.answer(c, "Find a bus with writing on its side", use_qwen=False)
+        self.assertEqual({v["id"] for v in r["vehicles"]}, {2, 3})
+
+
 class ApiTests(Scratch):
     def setUp(self):
         super().setUp()
