@@ -1723,21 +1723,25 @@ def list_invites(user=Depends(require(ADMIN))):
 
 @app.post("/api/invites")
 def add_invite(body: InviteIn, user=Depends(require(ADMIN))):
-    """Let a Google account in as traffic police or a driver: no username, no password. The account is made (or set
-    to this role and enabled) at once; the person's first Google sign-in links it."""
+    """Let a Google account in as an administrator, traffic police or a driver: no username, no password. The account
+    is made (or set to this role and enabled) at once; the person's first Google sign-in links it. An administrator
+    cannot change their own role here, nor that of an administrator account the page did not invite."""
     email = (body.email or "").strip().lower()
     if not email or len(email) > 120 or not registry_mod.EMAIL_RE.match(email):
         raise HTTPException(400, "That does not look like an email address")
     if body.role not in access_policy.INVITE_ROLES:
-        raise HTTPException(400, "Invite traffic police or drivers. Administrators are set in the server's settings.")
+        raise HTTPException(400, "Choose administrator, traffic police or driver")
     pinned = access_policy.env_role(email)
     if pinned:
         raise HTTPException(409, f"This address is set in the server's settings (as {pinned}); it cannot be changed here")
     account = store.user_by_email(email)
-    if account and account["role"] == ADMIN:
-        raise HTTPException(409, "That address belongs to an administrator account")
-    name = (body.name or "").strip()[:80]
     old = store.invite(email)
+    if account and account["role"] == ADMIN and body.role != ADMIN:
+        if account["id"] == user["user_id"]:
+            raise HTTPException(409, "You cannot change your own role")
+        if not old:
+            raise HTTPException(409, "That address belongs to an administrator account")
+    name = (body.name or "").strip()[:80]
     store.put_invite(email, body.role, name, user["user_id"], user.get("name") or user.get("username") or "")
     address = user.get("address", "")
     if account is None:
@@ -1773,9 +1777,11 @@ def remove_invite(email: str, user=Depends(require(ADMIN))):
     inv = store.invite(email)
     if not inv:
         raise HTTPException(404, "No invitation for that address")
+    account = store.user_by_email(email)
+    if account and account["id"] == user["user_id"]:
+        raise HTTPException(409, "You cannot remove your own access")
     store.drop_invite(email)
     address = user.get("address", "")
-    account = store.user_by_email(email)
     if account:
         store.update_user(account["id"], active=0)
         store.drop_sessions_of(account["id"])

@@ -276,12 +276,36 @@ class InvitePolicyTests(tc.StoreScratch):
             self.assertEqual(ap.explicit_role("boss@example.com"), "admin")
             self.assertEqual(ap.env_role("boss@example.com"), "admin")
 
-    def test_administrators_cannot_be_invited_and_a_missing_table_is_nobody(self):
+    def test_administrators_can_be_invited_and_a_missing_table_is_nobody(self):
         import sqlite3
+        self.store.put_invite("x@example.com", "admin")
+        with lock(SITE_ADMIN_EMAILS="boss@example.com"):
+            self.assertEqual(ap.pinned_role("x@example.com"), "admin")
         with self.assertRaises(sqlite3.IntegrityError):
-            self.store.put_invite("x@example.com", "admin")
+            self.store.put_invite("y@example.com", "superuser")
         with mock.patch.object(ap, "_invite_store", lambda: None):
             self.assertEqual(ap.invited_roles(), {})
+
+    def test_an_old_invites_table_is_rebuilt_to_take_administrators(self):
+        import sqlite3
+        from surveillance.store import Store
+        import tempfile
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        path = os.path.join(d.name, "old.db")
+        db = sqlite3.connect(path)
+        db.execute("""CREATE TABLE site_invites (email TEXT PRIMARY KEY,
+            role TEXT NOT NULL CHECK (role IN ('controller', 'driver')), name TEXT DEFAULT '',
+            added_by INTEGER, added_by_name TEXT DEFAULT '', added_at TEXT NOT NULL)""")
+        db.execute("INSERT INTO site_invites VALUES ('cop@example.com', 'controller', 'Cop', 1, 'Boss', '2026-12-01')")
+        db.commit()
+        db.close()
+        st = Store(path)
+        self.assertEqual([(r["email"], r["role"], r["name"]) for r in st.invites()], [("cop@example.com", "controller", "Cop")])
+        st.put_invite("new@example.com", "admin")
+        self.assertEqual(st.invite("new@example.com")["role"], "admin")
+        Store(path)                                   # opening it again changes nothing
+        self.assertEqual(len(Store(path).invites()), 2)
 
 
 class InviteRouteTests(tc.ServerScratch):
@@ -366,12 +390,36 @@ class InviteRouteTests(tc.ServerScratch):
             self.assertEqual(self.google()[2]["role"], "controller")
 
     def test_bad_invitations_are_refused(self):
-        for body in ({"email": "not-an-email", "role": "driver"}, {"email": "x@example.com", "role": "admin"},
-                     {"email": "x@example.com", "role": "superuser"}):
+        for body in ({"email": "not-an-email", "role": "driver"}, {"email": "x@example.com", "role": "superuser"}):
             self.assertEqual(self.call("POST", "/api/invites", self.boss, body)[0], 400, body)
         self.store.update_user(self.admin["user_id"], email="second@example.com")
         self.assertEqual(self.call("POST", "/api/invites", self.boss, {"email": "second@example.com", "role": "driver"})[0], 409)
         self.assertEqual(self.store.user(self.admin["user_id"])["role"], "admin")
+
+    def test_an_invited_administrator_signs_in_as_admin_and_cannot_lock_themselves_out(self):
+        with lock(LOGIN_METHODS="google", SITE_ADMIN_EMAILS="boss@example.com", SITE_DRIVER_EMAILS="d@example.com"):
+            self.who = {"sub": "g-88", "email": "second@example.com", "name": "Second Admin"}
+            self.assertEqual(self.google()[0], 403)
+            status, out = self.post_json("/api/invites", self.boss, {"email": "second@example.com", "role": "admin"})
+            self.assertEqual((status, out["role"], out["source"]), (200, "admin", "site"))
+            status, headers, body = self.google()
+            self.assertEqual((status, body["role"]), (200, "admin"))
+            second = {"cookie": headers["set-cookie"].split(";")[0]}
+            _, listing = self.get_json("/api/invites", second)            # a real administrator
+            self.assertIn("admin", listing["roles"])
+            # they cannot demote or remove themselves ...
+            self.assertEqual(self.call("POST", "/api/invites", second, {"email": "second@example.com", "role": "driver"})[0], 409)
+            self.assertEqual(self.call("DELETE", "/api/invites/second@example.com", second)[0], 409)
+            self.assertEqual(self.store.user_by_email("second@example.com")["role"], "admin")
+            # ... nor touch the server's administrator, but they can invite and remove another administrator
+            self.assertEqual(self.call("POST", "/api/invites", second, {"email": "boss@example.com", "role": "driver"})[0], 409)
+            self.assertEqual(self.post_json("/api/invites", second, {"email": "third@example.com", "role": "admin"})[0], 200)
+            self.assertEqual(self.call("DELETE", "/api/invites/third@example.com", second)[0], 200)
+            self.assertFalse(self.store.user_by_email("third@example.com")["active"])
+            # the first administrator can demote the invited one, which signs them out
+            self.assertEqual(self.post_json("/api/invites", self.boss, {"email": "second@example.com", "role": "controller"})[0], 200)
+            self.assertEqual(self.call("GET", "/api/invites", second)[0], 401)
+            self.assertEqual(self.google()[2]["role"], "controller")
 
 
 if __name__ == "__main__":
