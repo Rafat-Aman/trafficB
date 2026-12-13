@@ -26,10 +26,10 @@
   const CORRIDOR_EXAMPLES = [
     "How many buses passed Kuril between 12:30 and 12:40?",
     "Which vehicles went over 60 km/h between Kuril and Shewra?",
-    "Which buses did not stop in the bus bay at Kurmitola?",
-    "Which vehicles were parked in the bus bay?",
+    "Which buses stopped in the second lane at Kurmitola?",
+    "Which vehicles were parked in the bus bay for more than 2 minutes?",
     "Why did traffic slow down at Kurmitola around 12:40?",
-    "How long does it take from Kuril to Kurmitola?",
+    "What does vehicle 2149 look like?",
   ];
 
   async function api(path, opts = {}) {

@@ -186,7 +186,16 @@ after that the rule parser still answers. At most 3 questions are answered at on
 citation check already uses: `DASHSCOPE_API_KEY`, `QWEN_BASE_URL` and the optional `QWEN_QUERY_MODEL`
 (then `QWEN_REVIEW_MODEL`, then qwen3-vl-plus).
 
-**Cost** (qwen3-vl-plus, Singapore: 1.468 CNY per million input tokens, 11.743 CNY per million output tokens).
+**Cost and time**, measured on the server on 13 Dec (qwen3-vl-plus, Singapore price: 1.468 CNY per million input
+tokens, 11.743 CNY per million output tokens):
+
+| step | tokens in / out | time | cost |
+|---|---|---|---|
+| plan (every question with Qwen on) | about 1,135 / 20–45 | 0.9–1.9 s | about 0.002 CNY |
+| look ("why": 8 pictures and the facts) | 4,219 / 270 | 6.8 s | about 0.009 CNY |
+| descriptions (once; 6 vehicles a call, 2 crops each) | about 1,170 / 695 a call | about 8 s a call | about 0.01 CNY a call |
+
+So a question costs a fraction of a US cent. The 465 description calls for the whole corridor cost a few CNY.
 
 **Limits.** These are the measurements of one 22-minute recording set: colours are estimates, plates are OCR, and
 one vehicle number across cameras is re-identification (about 4 links in 5 right between neighbouring cameras).

@@ -278,6 +278,34 @@ class AnswerTests(Scratch):
         self.assertEqual(r["events"][0]["id"], "bs2")                           # the longest first
         self.assertIn("kerb", r["answer"]["rule"]["bay"])
 
+    def test_a_bus_in_the_second_lane_is_a_bus_stand_question(self):
+        r = self.ask("Which buses stopped in the second lane at Kurmitola?")
+        self.assertEqual((r["plan"]["task"], r["plan"]["busstop_kind"]), ("busstop", "bus_outside_bay"))
+        self.assertEqual([e["id"] for e in r["events"]], ["bs1"])
+
+    def test_how_long_they_stood(self):
+        r = self.ask("Which vehicles were parked in the bus bay for more than 1 minute?")
+        self.assertEqual((r["plan"]["busstop_kind"], r["plan"]["min_seconds"]), ("standing_in_bay", 60.0))
+        self.assertEqual([e["id"] for e in r["events"]], ["bs2"])
+        self.assertIn("1 other vehicle stood in the bus bay for 60 s or more", r["answer"]["text"])
+        self.assertNotIn("over a minute", r["answer"]["text"])
+        r = self.ask("Which vehicles blocked the bus bay for more than 20 seconds?")
+        self.assertEqual({e["id"] for e in r["events"]}, {"bs2", "bs3"})                 # bs4 stood 15 s
+        r = self.ask("Which CNGs stopped at Kurmitola for more than 10 seconds?")
+        self.assertEqual((r["plan"]["task"], [v["id"] for v in r["vehicles"]]), ("list", [5]))
+        plan, dropped = CA.validate({"task": "busstop", "min_seconds": 45}, self.c, "Which vehicles were parked in the bay?")
+        self.assertNotIn("min_seconds", plan)
+        self.assertTrue(any("45" in d for d in dropped))
+        plan, _ = CA.validate({"task": "busstop", "min_seconds": 120}, self.c, "parked for over 2 minutes?")
+        self.assertEqual(plan["min_seconds"], 120.0)
+
+    def test_average_speed_at_a_camera(self):
+        r = self.ask("What is the average speed at Kuril?")
+        self.assertEqual(r["plan"]["task"], "traffic")
+        self.assertIn("Kuril: median speed 50 km/h over 5 vehicles", r["answer"]["text"])
+        r = self.ask("What is the average speed of cars between Kuril and Shewra?")
+        self.assertEqual((r["plan"]["task"], r["answer"]["value"]), ("journey", 2))
+
     def test_why_without_qwen_gives_the_measurements_and_says_no_picture_was_seen(self):
         r = self.ask("Why did traffic slow down at Kurmitola around 12:39?")
         self.assertEqual(r["plan"]["task"], "why")

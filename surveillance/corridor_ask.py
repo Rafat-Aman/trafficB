@@ -170,18 +170,18 @@ def load(view_dir, extra_dir=None):
 
 
 def examples(c) -> list:
-    """Questions the stored facts can answer, shown on the page."""
+    """Questions the stored facts can answer, shown on the page in the order a demo goes."""
     return [
         "How many buses passed Kuril between 12:30 and 12:40?",
         "Which vehicles went over 60 km/h between Kuril and Shewra?",
-        "Where was car 22-5589 seen?",
         "How long does it take from Kuril to Kurmitola?",
-        "Which buses did not stop in the bus bay at Kurmitola?",
-        "Which vehicles were parked in the bus bay?",
+        "Where was car 22-5589 seen?",
+        "Which buses stopped in the second lane at Kurmitola?",
+        "Which vehicles were parked in the bus bay for more than 2 minutes?",
         "Why did traffic slow down at Kurmitola around 12:40?",
-        "Show white cars seen by all three cameras",
-        "When was Shewra busiest?",
+        "What does vehicle 2149 look like?",
         "Find a bus with writing on its side",
+        "When was Shewra busiest?",
     ]
 
 
@@ -262,6 +262,8 @@ Rickshaw, Van, Truck, Wheelbarrow] (CNG = auto-rickshaw; Leguna = human hauler; 
   "min_kmh", "max_kmh": speed bounds the question states
   "speed_of": "trip" for an average speed between cameras, else "camera"
   "standing": true when the question asks for stopped, waiting or parked vehicles
+  "min_seconds": how long they must have stood or stopped, in seconds, when the question says ("for more than 30 \
+seconds" -> 30, "over 2 minutes" -> 120)
   "busstop_kind": "violations", "bus_outside_bay", "standing_in_bay", "bus_in_bay" or "all"
   "seen_by": 1, 2 or 3 cameras
   "appearance": words about looks that class and colour cannot express, e.g. ["writing", "roof rack"]
@@ -276,6 +278,9 @@ which vehicles went over 60 km/h between Kuril and Shewra? -> {{"task":"list","f
 where was car 22-5589 seen? -> {{"task":"vehicle","classes":["Car"],"plate":"22-5589"}}
 why did traffic slow down at Kurmitola around 12:40? -> {{"task":"why","cameras":["kurmitola"],"t_from":"12:38","t_to":"12:42"}}
 which buses did not stop in the bus bay? -> {{"task":"busstop","busstop_kind":"bus_outside_bay","classes":["Bus"]}}
+which buses stopped in the second lane at Kurmitola? -> {{"task":"busstop","busstop_kind":"bus_outside_bay","classes":["Bus"],"cameras":["kurmitola"]}}
+which vehicles were parked in the bus bay for more than 2 minutes? -> {{"task":"busstop","busstop_kind":"standing_in_bay","min_seconds":120}}
+what is the average speed at Kuril? -> {{"task":"traffic","cameras":["kuril"]}}
 show white cars seen by all three cameras -> {{"task":"list","classes":["Car"],"colours":["white"],"all_cameras":true}}
 what does vehicle 2149 look like? -> {{"task":"look","vehicle_id":2149}}"""
 
@@ -419,6 +424,14 @@ def validate(obj, c, question: str, grounded: bool = True) -> tuple:
         plan["speed_of"] = obj["speed_of"]
     if obj.get("standing") is True:
         plan["standing"] = True
+    ms = obj.get("min_seconds")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and 0 < ms <= 3600:
+        if not grounded or _number_in(question, ms) or (ms % 60 == 0 and _number_in(question, ms // 60)):
+            plan["min_seconds"] = float(ms)
+            if plan["task"] != "busstop":
+                plan["standing"] = True
+        else:
+            dropped.append(f"a stop of {ms:g} s is not in the question")
     if obj.get("busstop_kind") in BUSSTOP_KINDS:
         plan["busstop_kind"] = obj["busstop_kind"]
         if plan["busstop_kind"] == "standing_in_bay" and "Bus" in (plan.get("classes") or []):
@@ -476,6 +489,9 @@ def rule_plan(question: str, c) -> tuple:
         obj["all_cameras"] = True
     if re.search(r"\bstopp?ed\b|\bwaiting\b|\bparked\b|\bstanding\b|\bstood\b", q):
         obj["standing"] = True
+    dur = re.search(r"\b(?:more than|over|at least|longer than|for)\s+(\d+(?:\.\d+)?)\s*(s|secs?|seconds?|mins?|minutes?)\b", q)
+    if dur:
+        obj["min_seconds"] = float(dur.group(1)) * (60 if dur.group(2).startswith("m") else 1)
     if re.search(r"fastest|quickest", q):
         obj["sort"] = "fastest"
     elif re.search(r"slowest", q):
@@ -484,18 +500,22 @@ def rule_plan(question: str, c) -> tuple:
     looks = [w for w in words if not re.search(r"plate|number|speed|km", w)]
     if p["intent"] == "causal" or re.search(r"\bwhy\b|what happened|what caused", q):
         task = "why"
-    elif re.search(r"bus (?:stop|stand|bay)|\bbay\b|bus stoppage", q):
+    elif re.search(r"bus (?:stop|stand|bay)|\bbay\b|bus stoppage", q) or (
+            "bus" in q and re.search(r"\b(?:second|2nd|third|3rd) lane\b|running lane", q)):
         task = "busstop"
-        obj["busstop_kind"] = ("standing_in_bay" if re.search(r"parked|blocking|standing|other vehicles|in the (?:bus )?bay", q)
-                               and not re.search(r"\bbuses\b.*\bnot\b|did not stop|outside", q) else
-                               "bus_outside_bay" if re.search(r"not (?:stop )?in|outside|didn.?t|did not|second lane|2nd lane", q)
-                               else "violations")
+        outside = r"not (?:stop )?in|outside|didn.?t|did not|(?:second|2nd|third|3rd) lane|running lane"
+        obj["busstop_kind"] = ("standing_in_bay" if re.search(r"parked|block|standing|stood|other vehicles|in the (?:bus )?bay", q)
+                               and not re.search(r"\bbuses\b.*\bnot\b|did not stop|outside|" + outside, q) else
+                               "bus_outside_bay" if re.search(outside, q) else "violations")
     elif re.search(r"look like|describe|what does .* look|markings|carrying|wearing", q) or looks:
         task = "look" if not re.search(r"^\s*(?:find|show|list|which)", q) else "list"
         if looks:
             obj["appearance"] = looks
-    elif re.search(r"how long|travel time|trip|journey|take from|takes from", q):
+    elif re.search(r"how long|travel time|trip|journey|take from|takes from", q) or (
+            obj.get("from_camera") and re.search(r"average speed|mean speed|median speed|typical speed|how fast", q)):
         task = "journey"
+    elif re.search(r"average speed|mean speed|median speed|typical speed|how fast (?:is|was|does|do)", q):
+        task = "traffic"
     elif re.search(r"busiest|traffic|per minute|congest|jam|flow", q):
         task = "traffic"
     elif obj.get("plate") or obj.get("vehicle_id"):
@@ -580,7 +600,8 @@ def match(c, plan) -> list:
             if not sights:
                 continue
         if plan.get("standing"):
-            sights = [s for s in sights if s.get("stand_s", 0) >= STANDING_S]
+            need = max(STANDING_S, plan.get("min_seconds") or 0)
+            sights = [s for s in sights if s.get("stand_s", 0) >= need]
             if not sights:
                 continue
         lo, hi = plan.get("min_kmh"), plan.get("max_kmh")
@@ -738,7 +759,7 @@ def do_count(c, plan):
             + (f"under {hi:.0f}" if hi is not None else "") + " km/h" + (" on average" if plan.get("speed_of") == "trip" or plan.get("from_camera") else "")
     text = f"{n} {what} {verb}{when_text(c, plan)}."
     if plan.get("standing"):
-        text = text[:-1] + f", standing still at least {STANDING_S:.0f} s in a camera's view."
+        text = text[:-1] + f", standing still at least {max(STANDING_S, plan.get('min_seconds') or 0):.0f} s in a camera's view."
     breakdown = {"by_class": dict(by_class.most_common())}
     if by_cam:
         breakdown["by_camera"] = {c.name(k): v for k, v in by_cam.items()}
@@ -757,7 +778,7 @@ def do_list(c, plan):
     if plan.get("max_kmh") is not None:
         cond.append(f"under {plan['max_kmh']:.0f} km/h")
     if plan.get("standing"):
-        cond.append("that stood still")
+        cond.append(f"that stood still {max(STANDING_S, plan.get('min_seconds') or 0):.0f} s or more")
     if plan.get("appearance") and c.descriptions:
         cond.append("whose stored description mentions " + " or ".join(f"'{w}'" for w in plan["appearance"]))
     order = {"fastest": "the fastest", "slowest": "the slowest", "longest": "the longest", "shortest": "the shortest",
@@ -880,12 +901,18 @@ def do_traffic(c, plan):
             continue
         busy = max(rows, key=lambda r: r["per_min"])
         slow = min((r for r in rows if r["kmh"] is not None), key=lambda r: r["kmh"], default=None)
-        typ = typical_kmh(c, cam)
-        s = (f"{c.name(cam)}: busiest minute {busy['minute']} ({busy['per_min']:.0f} vehicles a minute)")
+        sp = stats([s["kmh"] for v in c.vehicles for s in v["sightings"] if s["cam"] == cam and s.get("kmh") is not None
+                    and (a is None or a <= s["t0"] < b) and (not plan.get("classes") or v["cls"] in plan["classes"])])
+        s = f"{c.name(cam)}: "
+        if sp:
+            s += (f"median speed {sp['median']:.0f} km/h over {sp['n']:,} {plural(plan.get('classes'), sp['n'])} "
+                  f"(70% between {sp['p15']:.0f} and {sp['p85']:.0f}); ")
+        s += f"busiest minute {busy['minute']} ({busy['per_min']:.0f} vehicles a minute)"
         if slow:
-            s += f", slowest {slow['minute']} (median {slow['kmh']:.0f} km/h against {typ:.0f} typical)"
+            s += f", slowest minute {slow['minute']} (median {slow['kmh']:.0f} km/h)"
         lines.append(s + ".")
-    text = " ".join(lines) + " Counted from the vehicles each camera tracked; a minute is shown only if the camera recorded at least half of it."
+    text = (" ".join(lines) + " Speeds are each vehicle's average across the camera's view; a minute is shown only "
+            "if the camera recorded at least half of it.")
     return {"mode": "computed", "text": text, "table": table}, []
 
 
@@ -899,8 +926,8 @@ def do_busstop(c, plan):
         evs = [e for e in evs if e["cls"] in plan["classes"]]
     if plan.get("t_from") is not None:
         evs = [e for e in evs if e["t0"] < plan["t_to"] and e["t1"] > plan["t_from"]]
-    if plan.get("standing") and kind == "standing_in_bay":
-        evs = [e for e in evs if e["seconds"] >= 10]
+    if plan.get("min_seconds"):
+        evs = [e for e in evs if e["seconds"] >= plan["min_seconds"]]
     st = c.stands[0] if c.stands else {}
     rec = ", ".join(f"{c.clock(r['t0'], False)}-{c.clock(r['t1'], False)}" for r in st.get("recordings", []))
     parts = []
@@ -919,11 +946,16 @@ def do_busstop(c, plan):
             parked = len({(e["stem"], e["tid"]) for e in ek if e.get("parked")})
             by = Counter(cls for (_, _), cls in {(e["stem"], e["tid"]): e["cls"] for e in ek}.items())
             kinds_txt = f": {', '.join(f'{v} {plural([k2], v)}' for k2, v in by.most_common())}" if by else ""
-            parts.append(f"{nveh} other vehicle{'s' if nveh != 1 else ''} stood in the bus bay for 10 s or more"
-                         f"{rng.replace(' each', '')}, {parked} of them over a minute{kinds_txt}")
+            parts.append(f"{nveh} other vehicle{'s' if nveh != 1 else ''} stood in the bus bay for "
+                         f"{max(10, plan.get('min_seconds') or 0):.0f} s or more"
+                         f"{rng.replace(' each', '')}"
+                         f"{f', {parked} of them over a minute' if (plan.get('min_seconds') or 0) < 60 else ''}{kinds_txt}")
         else:
             parts.append(f"{nveh} bus{'es' if nveh != 1 else ''} stopped in the bus bay{rng}")
-    text = (f"At the Kurmitola bus stand{when_text(c, plan)} (the camera recorded {rec}): " + "; ".join(parts) + ".")
+    if not parts:
+        parts.append("no stop matched")
+    longer = f", stops of {plan['min_seconds']:.0f} s or more" if plan.get("min_seconds") else ""
+    text = (f"At the Kurmitola bus stand{when_text(c, plan)}{longer} (the camera recorded {rec}): " + "; ".join(parts) + ".")
     if kind in ("violations", "bus_outside_bay") and any(e.get("bay_held_by") for e in evs if e["kind"] == "bus_outside_bay"):
         stops = [e for e in evs if e["kind"] == "bus_outside_bay"]
         held = sum(1 for e in stops if e.get("bay_held_by"))
@@ -1175,6 +1207,8 @@ def chips(c, plan) -> list:
         out.append(["speed", f"≤ {plan['max_kmh']:.0f} km/h" + (" (trip)" if plan.get("speed_of") == "trip" else "")])
     if plan.get("standing"):
         out.append(["behaviour", "stood still"])
+    if plan.get("min_seconds"):
+        out.append(["stood", f"≥ {plan['min_seconds']:.0f} s"])
     if plan.get("busstop_kind"):
         out.append(["bus stand", plan["busstop_kind"].replace("_", " ")])
     if plan.get("seen_by"):
