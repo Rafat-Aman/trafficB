@@ -176,8 +176,10 @@ inside the asked time are always stated.
 when it cites at least one picture it was shown. Citations to pictures it was not shown are removed; "not enough to
 answer" is shown as such. For "why" questions the pictures are the bus-stand evidence from that time first, then
 frames spread over the time asked, then one frame from a free-flowing minute for comparison. Appearance searches
-("a bus with writing on its side") match words in the stored descriptions; Qwen then checks the top four against
-their crops.
+("a bus with writing on its side") match words in the stored descriptions; a vehicle ranks higher the more of the
+word's kind its description has (text, logo, lettering). A vehicle whose description calls it another kind of vehicle
+than the class asked for (Qwen calls 18 of the 107 "buses with writing" covered vans, pickups and so on: the detector's
+class can be wrong) comes last, and the answer says how many. Qwen then checks the top four against their crops.
 
 **HTTP** (`surveillance/api_query.py`): `GET /api/query/corridor` (what is stored, example questions, the
 vocabulary, whether Qwen is set up) and `POST /api/query/corridor` `{question, use_qwen?, plan?}`, both staff

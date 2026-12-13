@@ -148,6 +148,12 @@ class Corridor:
                           "busstop_kinds": list(BUSSTOP_KINDS)}}
 
 
+def n0(x) -> str:
+    """A whole number for text, rounded half up as the page's Math.round does: Python's own rounding (what :.0f
+    does) sends 8.5 to 8, and the page would show 9 beside it."""
+    return str(math.floor(float(x) + 0.5))
+
+
 _CACHE = {"key": None, "c": None}
 _LOCK = threading.Lock()
 
@@ -218,6 +224,8 @@ def _desc_text(d: dict) -> str:
 
 
 def appearance_score(c, vid: int, words: list) -> int:
+    """How well a vehicle's stored description matches the words: a phrase counts 3 when all its words are there,
+    a single word counts 1 for each different word of its kind found (text, logo, lettering: 3), at most 3."""
     toks = c.desc_tokens.get(vid)
     if not toks:
         return 0
@@ -227,10 +235,38 @@ def appearance_score(c, vid: int, words: list) -> int:
         parts = [p for p in re.findall(r"[a-zA-Z][a-zA-Z-]+", w)]
         if len(parts) > 1:                                    # a phrase: every word must be there
             if all(_stem(p) in toks for p in parts):
-                score += 2
-        elif alts & toks:
-            score += 1
+                score += 3
+        else:
+            score += min(3, len(alts & toks))
     return score
+
+
+# what a description's "type" may call a vehicle of each detector class; anything else disagrees with the class
+TYPE_WORDS = {
+    "Bus": {"bus", "minibus", "coach", "double-decker"},
+    "Car": {"car", "sedan", "hatchback", "suv", "wagon", "jeep", "taxi", "coupe"},
+    "CNG": {"cng", "auto-rickshaw", "autorickshaw", "three-wheeler", "tuk-tuk"},
+    "Motorbike": {"motorbike", "motorcycle", "scooter"},
+    "Bicycle": {"bicycle", "cycle"},
+    "MPV": {"mpv", "minivan", "microbus", "minibus", "suv"},
+    "Pickup": {"pickup", "pick-up"},
+    "Truck": {"truck", "lorry", "van"},
+}
+
+
+def type_disagrees(c, vid: int, classes) -> str:
+    """Qwen's word for the vehicle when it fits none of the asked classes (the detector's class may be wrong), else ''.
+    No judgement when no class was asked, a class has no word list, or there is no description."""
+    kind = str((c.descriptions.get(vid) or {}).get("type") or "").strip().lower()
+    if not kind or not classes or any(k not in TYPE_WORDS for k in classes):
+        return ""
+    words = set(re.findall(r"[a-z][a-z-]*", kind))
+    words |= {part for w in words if "-" in w for part in w.split("-") if part}
+    return "" if any(words & TYPE_WORDS[k] for k in classes) else kind
+
+
+def kind_label(kind: str) -> str:
+    return re.sub(r"\b(suv|cng|mpv)\b", lambda m: m.group(1).upper(), kind)
 
 
 # ---------------------------------------------------------------- stage 1: the plan
@@ -615,12 +651,13 @@ def match(c, plan) -> list:
                           and (hi is None or s["kmh"] <= hi)]
                 if not sights:
                     continue
-        score = None
+        score, other = None, ""
         if plan.get("appearance"):
             score = appearance_score(c, v["id"], plan["appearance"])
             if c.descriptions and score <= 0:
                 continue
-        out.append({"v": v, "s": sights[0], "trip": tr, "score": score})
+            other = type_disagrees(c, v["id"], plan.get("classes"))
+        out.append({"v": v, "s": sights[0], "trip": tr, "score": score, "other": other})
     return out
 
 
@@ -650,8 +687,8 @@ def sort_rows(rows, plan):
         rows.sort(key=lambda r: -((r["trip"] or {}).get("travel_s") or r["s"].get("stand_s") or 0))
     elif key == "shortest":
         rows.sort(key=lambda r: ((r["trip"] or {}).get("travel_s") or 1e9))
-    elif key == "score":
-        rows.sort(key=lambda r: (-(r["score"] or 0), r["s"]["t0"]))
+    elif key == "score":                    # a description that calls it another kind of vehicle goes last
+        rows.sort(key=lambda r: (bool(r.get("other")), -(r["score"] or 0), r["s"]["t0"]))
     else:
         rows.sort(key=lambda r: r["s"]["t0"])
     return rows
@@ -709,7 +746,7 @@ def vehicle_card(c, v, trip_info=None, matched=None) -> dict:
             "journey": {k: j for k, j in (v.get("journey") or {}).items()},
             "trip": trip_info, "description": d.get("summary") or "",
             "matched_at": matched["cam"] if matched else None,
-            "link": f"/corridor?select={v['id']}&t={max(0, (matched or v['sightings'][0])['t0'] - 2):.0f}"}
+            "link": f"/corridor?select={v['id']}&t={n0(max(0, (matched or v['sightings'][0])['t0'] - 2))}"}
 
 
 def _event_brief(c, eid) -> dict:
@@ -726,7 +763,7 @@ def event_card(c, e) -> dict:
     out["bay_held_by"] = [_event_brief(c, x) for x in e.get("bay_held_by") or []]
     out["buses_outside_meanwhile"] = [_event_brief(c, x) for x in e.get("buses_outside_meanwhile") or []]
     out.update(time=c.clock(e["t0"]), until=c.clock(e["t1"]), violation=e["kind"] in ("bus_outside_bay", "standing_in_bay"),
-               link=f"/corridor?t={max(0, e['t0'] - 2):.0f}&focus={e['camera']}" + (f"&select={e['vehicle_id']}" if e.get("vehicle_id") else ""))
+               link=f"/corridor?t={n0(max(0, e['t0'] - 2))}&focus={e['camera']}" + (f"&select={e['vehicle_id']}" if e.get("vehicle_id") else ""))
     return out
 
 
@@ -755,11 +792,11 @@ def do_count(c, plan):
         verb = "were seen by all three cameras" if plan.get("all_cameras") else "were seen by the cameras"
     if plan.get("min_kmh") is not None or plan.get("max_kmh") is not None:
         lo, hi = plan.get("min_kmh"), plan.get("max_kmh")
-        verb += " at " + (f"over {lo:.0f}" if lo is not None else "") + (" and " if lo is not None and hi is not None else "") \
-            + (f"under {hi:.0f}" if hi is not None else "") + " km/h" + (" on average" if plan.get("speed_of") == "trip" or plan.get("from_camera") else "")
+        verb += " at " + (f"over {n0(lo)}" if lo is not None else "") + (" and " if lo is not None and hi is not None else "") \
+            + (f"under {n0(hi)}" if hi is not None else "") + " km/h" + (" on average" if plan.get("speed_of") == "trip" or plan.get("from_camera") else "")
     text = f"{n} {what} {verb}{when_text(c, plan)}."
     if plan.get("standing"):
-        text = text[:-1] + f", standing still at least {max(STANDING_S, plan.get('min_seconds') or 0):.0f} s in a camera's view."
+        text = text[:-1] + f", standing still at least {n0(max(STANDING_S, plan.get('min_seconds') or 0))} s in a camera's view."
     breakdown = {"by_class": dict(by_class.most_common())}
     if by_cam:
         breakdown["by_camera"] = {c.name(k): v for k, v in by_cam.items()}
@@ -774,11 +811,11 @@ def do_list(c, plan):
     what = f"{col}{plural(plan.get('classes'), n)}"
     cond = []
     if plan.get("min_kmh") is not None:
-        cond.append(f"over {plan['min_kmh']:.0f} km/h")
+        cond.append(f"over {n0(plan['min_kmh'])} km/h")
     if plan.get("max_kmh") is not None:
-        cond.append(f"under {plan['max_kmh']:.0f} km/h")
+        cond.append(f"under {n0(plan['max_kmh'])} km/h")
     if plan.get("standing"):
-        cond.append(f"that stood still {max(STANDING_S, plan.get('min_seconds') or 0):.0f} s or more")
+        cond.append(f"that stood still {n0(max(STANDING_S, plan.get('min_seconds') or 0))} s or more")
     if plan.get("appearance") and c.descriptions:
         cond.append("whose stored description mentions " + " or ".join(f"'{w}'" for w in plan["appearance"]))
     limit = 6 if plan.get("appearance") and not plan.get("limit") else lim
@@ -793,6 +830,11 @@ def do_list(c, plan):
             + (f"; {tail}." if n > shown else "; all shown." if n else "."))
     if plan.get("speed_of") == "trip" or plan.get("from_camera"):
         text += " Speeds are averages over the trip between the cameras."
+    others = Counter(r["other"] for r in rows if r.get("other"))
+    if others:
+        listed = ", ".join(f"{kind_label(k)} {k_n}" for k, k_n in others.most_common(3))
+        text += (f" Qwen's description calls {sum(others.values())} of them something else ({listed}"
+                 f"{', ...' if len(others) > 3 else ''}), so those come last.")
     if plan.get("appearance") and not c.descriptions:
         text = ("Vehicle descriptions have not been made yet, so " + " or ".join(f"'{w}'" for w in plan["appearance"])
                 + " cannot be searched; the vehicles below match the rest of the question. " + text)
@@ -824,15 +866,15 @@ def story(c, v, short=False) -> str:
     for s in v["sightings"]:
         bits = [f"{c.name(s['cam'])} at {c.clock(s['t0'])}"]
         if s.get("kmh") is not None:
-            bits.append(f"{s['kmh']:.0f} km/h")
+            bits.append(f"{n0(s['kmh'])} km/h")
         if s.get("lane"):
             bits.append(f"lane {s['lane']}")
         if s.get("stand_s", 0) >= STANDING_S:
-            bits.append(f"stood {s['stand_s']:.0f} s")
+            bits.append(f"stood {n0(s['stand_s'])} s")
         parts.append(bits[0] + (f" ({', '.join(bits[1:])})" if len(bits) > 1 else ""))
     if short:
         return f"{who}{plate} (DV-{v['id']:06d}): " + ", ".join(parts)
-    legs = [f"{c.name(k.split('->')[0])} to {c.name(k.split('->')[1])} in {j['travel_s']:.0f} s ({j['kmh']:.0f} km/h average)"
+    legs = [f"{c.name(k.split('->')[0])} to {c.name(k.split('->')[1])} in {n0(j['travel_s'])} s ({n0(j['kmh'])} km/h average)"
             for k, j in (v.get("journey") or {}).items()]
     missed = [c.name(x) for x in c.order if x not in v["seen"]]
     text = f"The {who}{plate} (DV-{v['id']:06d}) was seen at " + "; ".join(parts) + "."
@@ -862,11 +904,11 @@ def do_journey(c, plan):
     dist = statistics.median(r["trip"]["dist_m"] for r in rows)
     col = f"{'/'.join(plan['colours'])} " if plan.get("colours") else ""
     text = (f"{times['n']} {col}{plural(plan.get('classes'), 2)} were followed from {c.name(a)} to {c.name(b)} "
-            f"(about {dist:.0f} m between where the two cameras saw them){when_text(c, p2)}: the trip took a median "
-            f"{times['median']:.0f} s (70% between {times['p15']:.0f} and {times['p85']:.0f} s), an average speed of "
-            f"{speeds['median']:.0f} km/h ({speeds['p15']:.0f}-{speeds['p85']:.0f}).")
+            f"(about {n0(dist)} m between where the two cameras saw them){when_text(c, p2)}: the trip took a median "
+            f"{n0(times['median'])} s (70% between {n0(times['p15'])} and {n0(times['p85'])} s), an average speed of "
+            f"{n0(speeds['median'])} km/h ({n0(speeds['p15'])}-{n0(speeds['p85'])}).")
     if table and not plan.get("classes"):
-        text += " By class: " + ", ".join(f"{r['class']} {r['kmh']:.0f} km/h ({r['n']})" for r in table[:5]) + "."
+        text += " By class: " + ", ".join(f"{r['class']} {n0(r['kmh'])} km/h ({r['n']})" for r in table[:5]) + "."
     if plan.get("reversed"):
         text = "Vehicles on this carriageway travel Kuril → Shewra → Kurmitola, so the trip is shown in that direction. " + text
     srt = plan.get("sort") or "fastest"
@@ -910,11 +952,11 @@ def do_traffic(c, plan):
                     and (a is None or a <= s["t0"] < b) and (not plan.get("classes") or v["cls"] in plan["classes"])])
         s = f"{c.name(cam)}: "
         if sp:
-            s += (f"median speed {sp['median']:.0f} km/h over {sp['n']:,} {plural(plan.get('classes'), sp['n'])} "
-                  f"(70% between {sp['p15']:.0f} and {sp['p85']:.0f}); ")
-        s += f"busiest minute {busy['minute']} ({busy['per_min']:.0f} vehicles a minute)"
+            s += (f"median speed {n0(sp['median'])} km/h over {sp['n']:,} {plural(plan.get('classes'), sp['n'])} "
+                  f"(70% between {n0(sp['p15'])} and {n0(sp['p85'])}); ")
+        s += f"busiest minute {busy['minute']} ({n0(busy['per_min'])} vehicles a minute)"
         if slow:
-            s += f", slowest minute {slow['minute']} (median {slow['kmh']:.0f} km/h)"
+            s += f", slowest minute {slow['minute']} (median {n0(slow['kmh'])} km/h)"
         lines.append(s + ".")
     text = (" ".join(lines) + " Speeds are each vehicle's average across the camera's view; a minute is shown only "
             "if the camera recorded at least half of it.")
@@ -942,8 +984,8 @@ def do_busstop(c, plan):
             continue
         nveh = len({(e["stem"], e["tid"]) for e in ek})
         secs = [e["seconds"] for e in ek]
-        rng = ("" if not secs else f", {secs[0]:.0f} s" if len(secs) == 1 or round(min(secs)) == round(max(secs))
-               else f", {min(secs):.0f} to {max(secs):.0f} s each")
+        rng = ("" if not secs else f", {n0(secs[0])} s" if len(secs) == 1 or round(min(secs)) == round(max(secs))
+               else f", {n0(min(secs))} to {n0(max(secs))} s each")
         if k == "bus_outside_bay":
             parts.append(f"{nveh} bus{'es' if nveh != 1 else ''} stopped in a running lane instead of the bus bay "
                          f"({len(ek)} stop{'s' if len(ek) != 1 else ''}{rng})")
@@ -952,14 +994,14 @@ def do_busstop(c, plan):
             by = Counter(cls for (_, _), cls in {(e["stem"], e["tid"]): e["cls"] for e in ek}.items())
             kinds_txt = f": {', '.join(f'{v} {plural([k2], v)}' for k2, v in by.most_common())}" if by else ""
             parts.append(f"{nveh} other vehicle{'s' if nveh != 1 else ''} stood in the bus bay for "
-                         f"{max(10, plan.get('min_seconds') or 0):.0f} s or more"
+                         f"{n0(max(10, plan.get('min_seconds') or 0))} s or more"
                          f"{rng.replace(' each', '')}"
                          f"{f', {parked} of them over a minute' if (plan.get('min_seconds') or 0) < 60 else ''}{kinds_txt}")
         else:
             parts.append(f"{nveh} bus{'es' if nveh != 1 else ''} stopped in the bus bay{rng}")
     if not parts:
         parts.append("no stop matched")
-    longer = f", stops of {plan['min_seconds']:.0f} s or more" if plan.get("min_seconds") else ""
+    longer = f", stops of {n0(plan['min_seconds'])} s or more" if plan.get("min_seconds") else ""
     text = (f"At the Kurmitola bus stand{when_text(c, plan)}{longer} (the camera recorded {rec}): " + "; ".join(parts) + ".")
     if kind in ("violations", "bus_outside_bay") and any(e.get("bay_held_by") for e in evs if e["kind"] == "bus_outside_bay"):
         stops = [e for e in evs if e["kind"] == "bus_outside_bay"]
@@ -979,7 +1021,7 @@ def _stand_rule(st) -> dict:
     width = abs(float(st["bay_line_d"]) - float(st["kerb_d"]))
     a, b = st.get("along") or (0, 0)
     return {"bay": f"the strip between the kerb and the painted dashed line ({width:.1f} m wide)",
-            "stretch": f"{a:.0f} to {b:.0f} m past the footbridge",
+            "stretch": f"{n0(a)} to {n0(b)} m past the footbridge",
             "standing": "standing means moving under 1 m/s; a bus stop counts from 5 s, another vehicle in the bay "
                         "from 10 s, and over a minute counts as parked"}
 
@@ -1093,10 +1135,10 @@ def do_why(c, plan, question, use_qwen):
     rows = traffic_rows(c, cam, a - 180, b + 120)
     for r in rows:
         facts.append(f"{c.name(cam)} {r['minute']}: {r['n']} vehicles came into view, median speed "
-                     f"{r['kmh']:.0f} km/h, {r['standing']} stood still 3 s or more" if r["kmh"] is not None
+                     f"{n0(r['kmh'])} km/h, {r['standing']} stood still 3 s or more" if r["kmh"] is not None
                      else f"{c.name(cam)} {r['minute']}: {r['n']} vehicles")
     if typ:
-        facts.append(f"typical median speed at {c.name(cam)} over the whole recording: {typ:.0f} km/h")
+        facts.append(f"typical median speed at {c.name(cam)} over the whole recording: {n0(typ)} km/h")
     evs = [e for e in c.events if e["camera"] == cam and e["t0"] < b and e["t1"] > a]
     for e in evs[:12]:
         facts.append(e["text"])
@@ -1110,7 +1152,7 @@ def do_why(c, plan, question, use_qwen):
     if in_win:
         lo = min(in_win, key=lambda r: r["kmh"])
         measured = (f"Measured at {c.name(cam)} between {c.clock(a, False)} and {c.clock(b, False)}: the median speed fell to "
-                    f"{lo['kmh']:.0f} km/h at {lo['minute']} (typical {typ:.0f} km/h) with {lo['n']} vehicles in that minute.")
+                    f"{n0(lo['kmh'])} km/h at {lo['minute']} (typical {n0(typ)} km/h) with {lo['n']} vehicles in that minute.")
     vio = [e for e in evs if e["kind"] in ("bus_outside_bay", "standing_in_bay")]
     if vio:
         nb = len({(e["stem"], e["tid"]) for e in vio if e["kind"] == "bus_outside_bay"})
@@ -1131,7 +1173,7 @@ def do_why(c, plan, question, use_qwen):
         fr = frames_between(c, cam, fast["t"], fast["t"] + 59, 1)
         if fr:
             pics.append({"rel": f"ask/frames/{fr[0][0]}/{int(fr[0][1]):05d}.jpg",
-                         "label": f"for comparison: {c.name(cam)} at {c.clock(fr[0][1])}, when traffic moved at {fast['kmh']:.0f} km/h"})
+                         "label": f"for comparison: {c.name(cam)} at {c.clock(fr[0][1])}, when traffic moved at {n0(fast['kmh'])} km/h"})
     for i, p in enumerate(pics, 1):
         p["id"] = f"P{i}"
     computed = {"mode": "computed", "text": measured or "The cameras measured no slowdown in that time.",
@@ -1207,13 +1249,13 @@ def chips(c, plan) -> list:
     if plan.get("vehicle_id") is not None:
         out.append(["vehicle", f"DV-{plan['vehicle_id']:06d}"])
     if plan.get("min_kmh") is not None:
-        out.append(["speed", f"≥ {plan['min_kmh']:.0f} km/h" + (" (trip)" if plan.get("speed_of") == "trip" else "")])
+        out.append(["speed", f"≥ {n0(plan['min_kmh'])} km/h" + (" (trip)" if plan.get("speed_of") == "trip" else "")])
     if plan.get("max_kmh") is not None:
-        out.append(["speed", f"≤ {plan['max_kmh']:.0f} km/h" + (" (trip)" if plan.get("speed_of") == "trip" else "")])
+        out.append(["speed", f"≤ {n0(plan['max_kmh'])} km/h" + (" (trip)" if plan.get("speed_of") == "trip" else "")])
     if plan.get("standing"):
         out.append(["behaviour", "stood still"])
     if plan.get("min_seconds"):
-        out.append(["stood", f"≥ {plan['min_seconds']:.0f} s"])
+        out.append(["stood", f"≥ {n0(plan['min_seconds'])} s"])
     if plan.get("busstop_kind"):
         out.append(["bus stand", plan["busstop_kind"].replace("_", " ")])
     if plan.get("seen_by"):
@@ -1439,7 +1481,7 @@ def describe_all(view_dir, extra_dir, limit=0, batch=6, workers=3, redo=False, l
             tmp.write_text(json.dumps(doc, ensure_ascii=False))
             tmp.replace(out_file)
             if usage["calls"] % 20 == 0:
-                log(f"[describe] {len(done)} described, {usage['calls']} calls, {time.time() - t0:.0f} s")
+                log(f"[describe] {len(done)} described, {usage['calls']} calls, {n0(time.time() - t0)} s")
         return len(got)
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:

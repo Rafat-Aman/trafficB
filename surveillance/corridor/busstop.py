@@ -28,6 +28,7 @@ person check each case.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -135,6 +136,12 @@ def stops_in_paths(paths, cam_s: float, stand: dict, stem: str) -> list:
     return out
 
 
+def n0(x) -> str:
+    """A whole number for text, rounded half up as the page's Math.round does: Python's own rounding (what :.0f
+    does) sends 8.5 to 8, and the page would show 9 beside it."""
+    return str(math.floor(float(x) + 0.5))
+
+
 def describe(e: dict, clock) -> str:
     """One sentence about an event, from the measurements only."""
     word = e["cls"] if e["cls"] in ("CNG", "MPV") else e["cls"].lower()
@@ -144,12 +151,12 @@ def describe(e: dict, clock) -> str:
     if e["kind"] == "bus_outside_bay":
         held = e.get("bay_held_by") or []
         why = f"; the bay meanwhile held {len(held)} other vehicle{'s' if len(held) != 1 else ''}" if held else ""
-        return (f"A {who}{ref} stood {e['seconds']:.0f} s in {e['lane_name']} at the Kurmitola bus stand, "
+        return (f"A {who}{ref} stood {n0(e['seconds'])} s in {e['lane_name']} at the Kurmitola bus stand, "
                 f"not in the bus bay, {when}{why}.")
     if e["kind"] == "standing_in_bay":
-        return (f"A {who}{ref} stood {e['seconds']:.0f} s in the bus bay of the Kurmitola bus stand"
+        return (f"A {who}{ref} stood {n0(e['seconds'])} s in the bus bay of the Kurmitola bus stand"
                 f"{' (parked)' if e['parked'] else ''}, {when}.")
-    return f"A {who}{ref} stopped {e['seconds']:.0f} s in the bus bay of the Kurmitola bus stand, {when}."
+    return f"A {who}{ref} stopped {n0(e['seconds'])} s in the bus bay of the Kurmitola bus stand, {when}."
 
 
 def link(events: list) -> None:
@@ -281,7 +288,7 @@ def evidence_pictures(events, scene_recs, cal, view_dir, out_dir, stands, stab_o
             a = np.linspace(stand["along"][0], stand["along"][1], 14)
             ring = [(cam_s + x, stand["kerb_d"]) for x in a] + [(cam_s + x, stand["bay_line_d"]) for x in a[::-1]]
             bay_px = ground_to_proxy(cal_rec, Hf, video, cam_s, cal_rec["x_mid"], ring)
-        boxes = [(e["box"], COLOUR[e["kind"]], SHORT[e["kind"]].format(s=e["seconds"], c=e["cls"].upper()))]
+        boxes = [(e["box"], COLOUR[e["kind"]], SHORT[e["kind"]].format(s=math.floor(e["seconds"] + 0.5), c=e["cls"].upper()))]
         for oid in (e.get("bay_held_by") or []):
             o = by_id[oid]
             box = _box_at(o, e["f"])
@@ -324,7 +331,7 @@ def analyse(data_dir, results_dir, calib_file, view_dir, site_id="airport_rd_202
     vid_of = {(sg["stem"], int(t)): v["id"] for v in vehicles for sg in v["segments"] if sg.get("kind") == "seen"
               for t in sg.get("tids") or []}
     recs = site.load(data_dir)
-    clock = clock or (lambda t: f"{t:.0f} s")
+    clock = clock or (lambda t: f"{n0(t)} s")
     events, stab_cache = [], {}
 
     def stab_of(stem):

@@ -421,6 +421,20 @@ class DescribeTests(Scratch):
         self.assertEqual({v["id"] for v in r["vehicles"]}, {2, 3})
         self.assertTrue(r["answer"]["text"].endswith("; all shown."), r["answer"]["text"])
 
+    def test_a_description_of_another_kind_of_vehicle_comes_last(self):
+        self.extra.mkdir(parents=True, exist_ok=True)
+        (self.extra / "descriptions.json").write_text(json.dumps({"vehicles": {
+            "2": {"type": "covered van", "markings": "company name and logo on rear doors", "summary": "van"},
+            "3": {"type": "city bus", "markings": "Bengali text on its side", "summary": "bus"}}}))
+        c = CA.load(self.view, self.extra)
+        self.assertEqual(CA.type_disagrees(c, 2, ["Bus"]), "covered van")
+        self.assertEqual(CA.type_disagrees(c, 3, ["Bus"]), "")
+        self.assertEqual(CA.type_disagrees(c, 2, None), "")                  # no class asked: no judgement
+        r = CA.answer(c, "Find a bus with writing on its side", use_qwen=False)
+        self.assertEqual([v["id"] for v in r["vehicles"]], [3, 2])          # 2 matches more words but is a van
+        self.assertIn("Qwen's description calls 1 of them something else (covered van 1), so those come last.",
+                      r["answer"]["text"])
+
     def test_vehicles_without_pictures_are_not_counted_as_calls(self):
         for vid in (1, 2):
             for s in self.c.by_id[vid]["sightings"]:
@@ -540,6 +554,12 @@ class BusStopTests(unittest.TestCase):
         self.assertEqual(len(ev), 1)
         self.assertEqual((ev[0]["kind"], ev[0]["lane"], ev[0]["seconds"]), ("bus_outside_bay", 1, 19.0))
         self.assertIn("2nd lane", BS.describe(dict(ev[0], vehicle_id=None), lambda t: f"t{t:.0f}"))
+
+    def test_whole_seconds_round_half_up_like_the_page(self):
+        self.assertEqual([CA.n0(x) for x in (8.5, 9.5, 64.5, 8.49, -2.5)], ["9", "10", "65", "8", "-2"])
+        e = {"kind": "bus_outside_bay", "cls": "Bus", "colour": "green", "seconds": 8.5, "t0": 0.0, "t1": 8.5,
+             "lane_name": "the 2nd lane from the kerb"}
+        self.assertIn("stood 9 s", BS.describe(e, lambda t: f"t{t}"))         # the page's badge says 9 s
 
 
 if __name__ == "__main__":
