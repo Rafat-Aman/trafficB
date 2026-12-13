@@ -45,7 +45,8 @@ class NoHelmet(BaseViolation):
         "min_kph": 5.0,              # only moving motorbikes: someone sitting on a parked bike is not riding
         "expand_top": 0.45,          # the motorbike box often ends at the riders' shoulders: extend it so heads are inside
         "expand_side": 0.08,
-        "bare_prob": 0.8,            # a sighting counts as "bare head" at or above this probability...
+        "bare_prob": 0.6,            # a sighting counts as "bare head" at or above this probability (0.8 before the
+                                     # 2026-12-13 EdgeVision model, which scores real bare heads 0.76-0.93)...
         "helmet_prob": 0.5,          # ...and as "helmets on" at or below this; in between it is ignored (was 0.3)
         "min_votes": 4,              # bare-head sightings needed over the track (was 3)
         "min_ratio": 0.75,           # bare-head sightings / all confident sightings over the track (was 0.5)

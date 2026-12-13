@@ -91,7 +91,7 @@ class LiveParityTests(unittest.TestCase):
     def test_the_numbers(self):
         self.assertEqual(helmet.head_crop_box((100, 200, 200, 400), 1000, 1000), (92, 110, 208, 400))
         self.assertEqual((helmet.EXPAND_TOP, helmet.EXPAND_SIDE, helmet.BARE_P, helmet.HELMET_P, helmet.MIN_JUDGE_PX),
-                         (0.45, 0.08, 0.8, 0.5, 100))
+                         (0.45, 0.08, 0.6, 0.5, 100))
 
     def test_same_pixels_as_the_live_crop(self):
         for box in [(300, 300, 400, 520), (0, 5, 90, 150), (700, 600, 799, 799), (10.5, 100.2, 80.7, 260.9)]:
@@ -253,14 +253,14 @@ def crops_p(*ps, height=250.0):
 
 class DecisionTests(unittest.TestCase):
     def test_bare_headed(self):
-        d = helmet.decide(crops_p(0.95, 0.9, 0.85, 0.82, 0.1, 0.6))
+        d = helmet.decide(crops_p(0.95, 0.9, 0.85, 0.82, 0.1, 0.55))
         self.assertEqual((d["status"], d["code"]), ("bare_headed", "bare"))
         self.assertEqual((d["votes"]["bare"], d["votes"]["helmet"], d["votes"]["unsure"]), (4, 1, 1))
         self.assertEqual([c["p"] for c in d["bare"]], [0.95, 0.9, 0.85, 0.82])    # strongest first
         self.assertTrue(0.5 < d["confidence"] <= 1.0)
 
     def test_helmeted(self):
-        d = helmet.decide(crops_p(0.05, 0.1, 0.2, 0.3, 0.6))
+        d = helmet.decide(crops_p(0.05, 0.1, 0.2, 0.3, 0.55))
         self.assertEqual((d["status"], d["code"]), ("helmeted", "helmet"))
         self.assertEqual(d["bare"], [])
 
@@ -279,15 +279,15 @@ class DecisionTests(unittest.TestCase):
         from violations.helmet import NoHelmet
         live = NoHelmet.DEFAULTS
         self.assertEqual((helmet.MIN_BARE_VOTES, helmet.MIN_BARE_RATIO), (live["min_votes"], live["min_ratio"]))
-        self.assertEqual(helmet.decide(crops_p(0.8, 0.8, 0.8, 0.8))["status"], "bare_headed")       # P >= 0.8 counts
-        self.assertEqual(helmet.decide(crops_p(0.79, 0.79, 0.79, 0.79))["code"], "unsure")
+        self.assertEqual(helmet.decide(crops_p(0.6, 0.6, 0.6, 0.6))["status"], "bare_headed")       # P >= 0.6 counts
+        self.assertEqual(helmet.decide(crops_p(0.59, 0.59, 0.59, 0.59))["code"], "unsure")
         self.assertEqual(helmet.decide(crops_p(0.5, 0.5, 0.5, 0.5))["status"], "helmeted")          # P <= 0.5 counts
 
     def test_cannot_tell_when_the_classifier_is_unsure_or_the_crops_disagree(self):
-        d = helmet.decide(crops_p(0.65, 0.7, 0.6, 0.55))
+        d = helmet.decide(crops_p(0.55, 0.57, 0.52, 0.58))
         self.assertEqual((d["status"], d["code"]), ("cannot_tell", "unsure"))
         self.assertIn("unsure on 4 of 4", d["reason"])
-        d = helmet.decide(crops_p(0.95, 0.95, 0.1, 0.1, 0.65, 0.65))
+        d = helmet.decide(crops_p(0.95, 0.95, 0.1, 0.1, 0.55, 0.55))
         self.assertEqual((d["status"], d["code"]), ("cannot_tell", "mixed"))
         self.assertIn("2 bare, 2 helmet, 2 unsure", d["reason"])
 
@@ -378,11 +378,11 @@ BIKES = [
     {"tid": 4, "crops": [(None, 70.0)] * 5},                                          # all too small
     {"tid": 5, "motion": "static", "crops": six(0.95)},                               # parked
     {"tid": 6, "motion": "away", "crops": six(0.95)},                                 # from behind
-    {"tid": 7, "crops": [(0.95, 250.0)] * 2 + [(0.1, 250.0)] * 2 + [(0.62, 250.0)] * 2},   # disagree
+    {"tid": 7, "crops": [(0.95, 250.0)] * 2 + [(0.1, 250.0)] * 2 + [(0.56, 250.0)] * 2},   # disagree
     {"tid": 8, "crops": six(0.95), "car_frames": 25},                                 # 58% Motorbike: not a motorbike
     {"tid": 9, "crops": [], "n_seen": 15, "skipped": {"edge": 12, "tiny": 3}},        # nothing usable was seen
     {"tid": 10, "crops": [(0.95, 250.0)] * 3 + [(0.1, 250.0)] * 5},                   # mostly helmets
-    {"tid": 11, "crops": six(0.62)},                                                  # classifier unsure
+    {"tid": 11, "crops": six(0.56)},                                                  # classifier unsure
     {"tid": 12, "motion": "across", "crops": six(0.95)},                              # sideways
 ]
 
@@ -468,7 +468,7 @@ class StageTests(unittest.TestCase):
         self.assertTrue((self.fc.dir / d["best_crop"]).is_file())
         self.assertEqual(d["best_crop"], self.tracks["1"]["best_crop"])
         self.assertEqual(ev["f"], next(c["f"] for c in d["crops"] if c["file"] == d["best_crop"]))
-        self.assertEqual(d["thresholds"], {"bare_p": 0.8, "helmet_p": 0.5, "min_votes": 4, "min_ratio": 0.75})
+        self.assertEqual(d["thresholds"], {"bare_p": 0.6, "helmet_p": 0.5, "min_votes": 4, "min_ratio": 0.75})
         json.dumps(doc)
 
     def test_directions_option_judges_bikes_from_behind(self):

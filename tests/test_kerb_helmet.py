@@ -52,16 +52,16 @@ class HelmetRuleTests(unittest.TestCase):
 
     def test_three_of_four_rule(self):
         # 4 bare + 1 helmet-ish = 0.8 >= 0.75: reported. 3 bare + 1 helmet = only 3 votes: not.
-        self.assertEqual(codes(self.run_bike([0.9, 0.9, 0.1, 0.9, 0.9] + [0.6] * 20)), ["V6"])
-        self.assertEqual(self.run_bike([0.9, 0.9, 0.9, 0.1] + [0.6] * 20), [])
+        self.assertEqual(codes(self.run_bike([0.9, 0.9, 0.1, 0.9, 0.9] + [0.55] * 20)), ["V6"])
+        self.assertEqual(self.run_bike([0.9, 0.9, 0.9, 0.1] + [0.55] * 20), [])
 
     def test_two_helmets_in_five_is_below_three_quarters(self):
-        self.assertEqual(self.run_bike([0.9, 0.9, 0.9, 0.9, 0.2, 0.2] + [0.6] * 20), [])
+        self.assertEqual(self.run_bike([0.9, 0.9, 0.9, 0.9, 0.2, 0.2] + [0.55] * 20), [])
 
     def test_p_up_to_half_counts_as_helmet(self):
         # 4 bare + 2 sightings at exactly 0.5 (a helmet vote now) = 4/6 < 3/4; with one it is 4/5 = 0.8
-        self.assertEqual(self.run_bike([0.9] * 4 + [0.5] * 2 + [0.6] * 20), [])
-        self.assertEqual(codes(self.run_bike([0.9] * 4 + [0.5] + [0.6] * 20)), ["V6"])
+        self.assertEqual(self.run_bike([0.9] * 4 + [0.5] * 2 + [0.55] * 20), [])
+        self.assertEqual(codes(self.run_bike([0.9] * 4 + [0.5] + [0.55] * 20)), ["V6"])
 
     def test_rider_in_a_kerb_strip_is_not_judged(self):
         cam = make_camera(areas=[("no_parking", (-3, 0, -0.1, 90))])

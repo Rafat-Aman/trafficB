@@ -16,6 +16,15 @@ All numbers below were measured on data **not used for training or threshold tun
 
 ## Helmet classifier (`helmet_cls`)
 
+> **2026-12-13: replaced.** `helmet_cls.pt` is now trained mainly on the EdgeVision dataset (Gujarat, India,
+> CC BY 4.0: 1,807 bare-headed and 1,063 helmeted motorbike crops, half of them shrunk and re-compressed to look like
+> our video) plus our own Dhaka crops (helmeted corridor and field-test crops, 22 verified bare-headed). YOLO11s-cls
+> from ImageNet, 20 epochs on the laptop GTX 1650. Scripts: `training/build_helmet_ev.py`, `train_helmet_ev.py`,
+> `bench_helmet_ev.py` (branch helmet-v2). On our 4 held-out recordings (746 crops), scored by a team member by hand,
+> flagging at P >= 0.5: the old model flagged 144 crops (3 bare-headed, 126 helmeted); the new one flags 39 (3
+> bare-headed, 8 helmeted, the rest too small to tell). The live rule now counts a sighting as bare at P >= 0.6 (was
+> 0.8). The CoreML copy was removed (it held the old model). The text below describes the old model.
+
 **Model:** YOLO11s-cls (Ultralytics, ImageNet-pretrained), 224 px, fine-tuned for 14 epochs on the Apple M5 GPU.
 It sees one crop per motorbike (riders included) and outputs P(someone on it is bare-headed).
 

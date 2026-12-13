@@ -426,7 +426,7 @@ class HelmetTests(unittest.TestCase):
         self.assertEqual(self.run_with([0.05]), [])
 
     def test_uncertain_sightings_are_ignored(self):
-        self.assertEqual(self.run_with([0.6]), [])
+        self.assertEqual(self.run_with([0.55]), [])
 
     def test_two_bad_frames_do_not_make_a_case(self):
         self.assertEqual(self.run_with([0.9, 0.9] + [0.1] * 20), [])
