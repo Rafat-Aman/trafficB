@@ -17,6 +17,11 @@ Endpoints (staff = controller or admin; a driver is refused here as well as by t
     GET  /api/query/segments/{id}/thumb          a small mid-segment JPEG (cached)
     POST /api/query/index/rebuild                admin; background, one job at a time, time-boxed
     GET  /api/query/index/status                 index size, window length, FTS, running job
+    GET  /api/query/corridor                     corridor mode: what the stored corridor facts cover, examples, Qwen state
+    POST /api/query/corridor                     {question, use_qwen?, plan?} -> plan (Qwen or rules), computed answer,
+                                                 Qwen's look at a few stored pictures for why / look questions
+Corridor mode (surveillance/corridor_ask.py) answers from <data>/corridor/view/ask/facts.json, built once on the
+team laptop (tools/corridor_ask.py index); its pictures are served by /api/corridor/<file> (surveillance/api_corridor.py).
 """
 
 from __future__ import annotations
@@ -28,13 +33,18 @@ from typing import Callable, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
+from starlette.concurrency import run_in_threadpool
 
+from . import corridor_ask as CA
+from . import qwen_chat
 from . import query as q_mod
 from . import segment_index as si
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 MAX_REBUILD_SECONDS = 600
 THUMB_CACHE = 128
+CORRIDOR_QWEN_PER_USER = (40, 600)   # at most 40 questions sent to Qwen per person in 10 minutes (each costs money)
+CORRIDOR_PARALLEL = 3                # corridor questions answered at once (one may wait up to a minute on Qwen)
 
 
 def ensure_schema(store) -> None:
@@ -52,6 +62,9 @@ def make_router(store, current_user, require, controller: str = "controller", ad
     job = {"state": "idle", "started": None, "finished": None, "result": None, "error": None}
     job_lock = threading.Lock()
     thumbs: dict = {}
+    corridor_slots = threading.BoundedSemaphore(CORRIDOR_PARALLEL)
+    qwen_asked: dict = {}
+    rate_lock = threading.Lock()
 
     def reasoner():
         if reason_fn is not None:
@@ -208,6 +221,63 @@ def make_router(store, current_user, require, controller: str = "controller", ad
         store.audit(user, "query.index.rebuild", "index", "", f"camera={cid} since={since}", user.get("address", ""))
         return Response(status_code=202, media_type="application/json",
                         content='{"started": true}')
+
+    # ---------------------------------------------------------------- corridor mode
+    def corridor():
+        base = data_dir() if callable(data_dir) else data_dir
+        return CA.load(*CA.dirs(base)) if base is not None else None
+
+    @router.get("/api/query/corridor")
+    def corridor_status(user=Depends(staff)):
+        c = corridor()
+        if c is None:
+            return {"available": False, "qwen": qwen_chat.configured(),
+                    "note": "the corridor facts are not on this server yet (built with tools/corridor_ask.py index)"}
+        return c.status()
+
+    def qwen_allowed(user) -> bool:
+        n, window = CORRIDOR_QWEN_PER_USER
+        key, now = user.get("id") or user.get("user_id") or user.get("username") or "?", time.time()
+        with rate_lock:
+            recent = [t for t in qwen_asked.get(key, []) if now - t < window]
+            if len(recent) >= n:
+                qwen_asked[key] = recent
+                return False
+            qwen_asked[key] = recent + [now]
+            return True
+
+    @router.post("/api/query/corridor")
+    async def corridor_question(request: Request, user=Depends(staff)):
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(400, "send a JSON object") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "send a JSON object")
+        question = body.get("question")
+        if not isinstance(question, str) or not question.strip():
+            raise HTTPException(400, "question must be non-empty text")
+        if len(question) > q_mod.MAX_QUESTION_CHARS:
+            raise HTTPException(400, f"question is longer than {q_mod.MAX_QUESTION_CHARS} characters")
+        plan = body.get("plan")
+        if plan is not None and not isinstance(plan, dict):
+            raise HTTPException(400, "plan must be an object")
+        use_qwen = body.get("use_qwen", True) is not False
+        c = corridor()
+        if c is None:
+            raise HTTPException(404, "The corridor facts are not on this server yet")
+        if use_qwen and qwen_chat.configured() and not qwen_allowed(user):
+            raise HTTPException(429, f"More than {CORRIDOR_QWEN_PER_USER[0]} questions to Qwen in "
+                                     f"{CORRIDOR_QWEN_PER_USER[1] // 60} minutes: wait a few minutes, or untick Qwen "
+                                     "to keep asking with the rule parser")
+        if not corridor_slots.acquire(blocking=False):
+            raise HTTPException(503, "Other questions are being answered right now: try again in a moment")
+        try:                        # Qwen calls block for seconds: off the event loop
+            result = await run_in_threadpool(CA.answer, c, question.strip(), use_qwen, plan)
+        finally:
+            corridor_slots.release()
+        store.audit(user, "query.corridor", "query", "", question.strip()[:200], user.get("address", ""))
+        return result
 
     @router.get("/api/query/index/status")
     def status(user=Depends(staff)):

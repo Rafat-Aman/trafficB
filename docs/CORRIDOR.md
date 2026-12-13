@@ -158,6 +158,45 @@ laptop the git-ignored `mapAPI` file. **Before it works:** billing on the key's 
 API enabled, and the key restricted to `https://trafficbd.me/*` and `http://localhost:8765/*`. Whether Google has a
 photorealistic mesh of Dhaka (rather than satellite imagery on terrain) is checked on the first load.
 
+## Bus-stand check (Kurmitola)
+
+The team pointed out (13 Dec) that the corridor's one well-visible bus stand is at Kurmitola. It is the OpenStreetMap
+stop "Dhaka Cantt. Railway Station", just past the footbridge. Buses there should stop in the bus bay beside the
+platform kerb. Two things count as violations: a bus that stops in a running lane (the 2nd lane from the kerb or
+further out) instead of the bay, and any other vehicle standing in the bay. Buses that stop in the bay are listed
+too, for comparison. Code: `surveillance/corridor/busstop.py`, run inside `tools/corridor_ask.py index`. It can be
+asked about on the Ask page ("Which buses did not stop in the bus bay at Kurmitola?", docs/QUERY.md).
+
+**Where the bay is** comes from the road, never from what vehicles do (Dhaka traffic keeps no lanes). Three points
+on the painted dashed line between the bay and the running lanes project to d = -8.63, -8.71 and -8.82 m on the
+calibrated view, so the bay line is d = -8.7 m. The platform kerb is about -12.2 m, so the bay is 3.5 m wide. The
+lane lines further out are the calibration's -3.5, 0 and +3.55 m. The stand runs 5 to 60 m past the footbridge.
+
+**How:** the Kurmitola tracks are placed on the road again exactly as for the 3D page, but with a lateral range that
+reaches the kerb (-14 to +8.5 m; the 3D page keeps -9 to +8.5, which leaves most of the bay out). A vehicle is
+standing while it moves slower than 1 m/s. A stop is a run of standing, with gaps under 2 s bridged: at least 5 s for
+a bus, 10 s for any other vehicle, and 60 s or more counts as parked. Each stop gets one evidence picture from the
+720p video: a red box for a bus outside the bay, orange for another vehicle in the bay, green for a bus in the bay,
+and a shaded strip for the bay.
+
+**Results** (both Kurmitola recordings, 12:27–12:36 and 12:37–12:47):
+
+| | stops | vehicles | length |
+|---|---|---|---|
+| bus stopped outside the bay (violation) | 15 (13 in the 2nd lane, 2 in the 3rd) | 14 buses | 5–69 s |
+| other vehicle standing in the bay (violation) | 33 | 30 (11 motorbikes, 7 cars, 7 CNGs, 4 MPVs, 1 bicycle); 15 over a minute | 10–338 s |
+| bus stopped in the bay | 2 | 2 buses | 216–337 s |
+
+The bay was occupied by other vehicles during all 15 of the bus stops outside it. The case the team pointed at is
+stop bs46: bus DV-002149 stood 20 s in the 2nd lane from the kerb, 12:45:41 to 12:46:00, while a motorbike and a CNG
+stood in the bay.
+
+**Limits.** Positions come from one calibrated phone camera (about 0.3 m across near the camera, worse further
+away). A vehicle hidden behind a bus is not seen. Why a bus stopped outside the bay is not measured, only where it
+stood. Most vehicles in the bay have no corridor number (6 of 30), because the 3D page leaves the bay out; their
+crops and the evidence picture still show them. The thresholds (5 s, 10 s, 60 s, 1 m/s) and the bay's extent are the
+team's to confirm.
+
 ## Open items
 
 * Confirm the Kurmitola footbridge (above).

@@ -130,9 +130,12 @@ class Mapper:
         return _apply(self.G, ref)
 
 
-def build(cache, cal_rec, cam_s, x_mid, frame_t, reid=None, info=None, log=print):
+def build(cache, cal_rec, cam_s, x_mid, frame_t, reid=None, info=None, log=print, carriageway=None):
     """Vehicle paths of one recording. frame_t: timeline seconds of every frame of the file (site.Recording).
-    Returns a list of dicts (one per track that survives), units metres / seconds on the shared timeline."""
+    Returns a list of dicts (one per track that survives), units metres / seconds on the shared timeline.
+    `carriageway`: the (min, max) d a track's median must fall in; default CARRIAGEWAY. The bus-stand check
+    (surveillance/corridor/busstop.py) widens it to reach the bus bay beside the kerb."""
+    lo, hi = carriageway or CARRIAGEWAY
     meta = json.loads((Path(cache) / "meta.json").read_text())
     W, H = meta["width"], meta["height"]
     tracks = load_tracks(cache)
@@ -168,7 +171,7 @@ def build(cache, cal_rec, cam_s, x_mid, frame_t, reid=None, info=None, log=print
         X = np.array([r[4] for r in rows])
         Y = np.array([r[5] for r in rows])
         d_med = float(np.median(X - x_mid))
-        if not (CARRIAGEWAY[0] <= d_med <= CARRIAGEWAY[1]):
+        if not (lo <= d_med <= hi):
             dropped["other_side"] += 1
             continue
         var_y = np.maximum(0.15, 1.5 * np.array([r[7] for r in rows])) ** 2

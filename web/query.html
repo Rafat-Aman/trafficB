@@ -6,13 +6,17 @@
   <title>Ask the cameras - Traffic Surveillance</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/app.css?v=20261212">
-  <link rel="stylesheet" href="/static/query.css?v=20261211">
+  <link rel="stylesheet" href="/static/query.css?v=20261213">
 </head>
 <body class="query-page">
   <header class="q-top">
     <a class="btn small ghost embed-hide" href="/">&larr; Back to dashboard</a>
     <h1>Ask the cameras</h1>
-    <span class="muted small" id="index-note" role="status">Loading the search index&hellip;</span>
+    <div class="q-mode" role="tablist" aria-label="What to ask about">
+      <button type="button" role="tab" id="mode-corridor" aria-selected="true" title="The three footbridge cameras on New Airport Road, 11 Dec 2026">Corridor videos</button>
+      <button type="button" role="tab" id="mode-uploads" aria-selected="false" title="Videos uploaded to this site and analysed here">Uploaded videos</button>
+    </div>
+    <span class="muted small" id="index-note" role="status">Loading&hellip;</span>
     <span class="spacer"></span>
     <button class="btn small hidden" id="rebuild" type="button" title="Rebuild the search index from the stored vehicle tracks and violations. No video is analysed again.">Rebuild search index</button>
     <a class="btn small ghost" href="/map">Camera map</a>
@@ -21,11 +25,16 @@
   <main class="q-main">
     <section class="card" aria-labelledby="ask-h">
       <h2 id="ask-h" class="sr">Question</h2>
+      <p class="q-intro small secondary hidden" id="corridor-intro"></p>
       <form id="ask" class="q-ask" autocomplete="off">
         <input id="question" type="text" maxlength="500" placeholder="e.g. how many buses stopped at camera 2 between 5 and 6 pm?…" aria-label="Your question" enterkeyhint="search">
         <button class="btn primary" id="go" type="submit">Ask</button>
       </form>
-      <div class="q-opts small secondary">
+      <div class="q-opts small secondary hidden" id="opts-corridor">
+        <label title="Qwen turns your question into a plan for the program (checked before use), and for why / look questions looks at up to 8 stored pictures. Untick to use the rule parser only: nothing leaves the server."><input type="checkbox" id="use-qwen" checked> let Qwen read the question and look at pictures</label>
+        <span class="muted" id="qwen-note"></span>
+      </div>
+      <div class="q-opts small secondary" id="opts-uploads">
         <label>Treat as
           <select id="intent"><option value="">decide automatically</option><option value="descriptive">a count or a list (from stored records)</option><option value="causal">a “why” question (the AI looks at the video)</option></select></label>
         <label title="Sends your question text to the configured language model to help read it. The rule parse is still the validator."><input type="checkbox" id="use-llm"> let the language model help read the question</label>
@@ -46,11 +55,13 @@
     <section class="hidden" id="results-wrap">
       <div class="card-head"><h2 id="results-h">Matching video moments</h2><span class="muted small" id="results-note"></span></div>
       <div id="results" class="q-results"></div>
+      <div class="card-head hidden" id="results2-head"><h2 id="results2-h">Vehicles</h2><span class="muted small" id="results2-note"></span></div>
+      <div id="results2" class="q-results"></div>
     </section>
   </main>
   <div id="toast" class="q-toast hidden" role="status"></div>
   <script src="/static/authgate.js?v=20261211"></script>
   <script src="/static/session.js?v=20261211"></script>
-  <script src="/static/query.js?v=20261212"></script>
+  <script src="/static/query.js?v=20261213b"></script>
 </body>
 </html>

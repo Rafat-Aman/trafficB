@@ -13,6 +13,10 @@ question ─► Stage A  parse (rules; optional LLM, validated) ─► structure
                       anything weak / missing / uncited ─► "insufficient evidence"
 ```
 
+The page has two modes. **Corridor videos** (the default when the server has their facts) answers questions about the
+11 Dec 2026 corridor recordings: see [Corridor mode](#corridor-mode-the-11-dec-corridor-videos) at the end. **Uploaded
+videos** is the search described first, over videos analysed on the site.
+
 ## Files
 | File | Role |
 |---|---|
@@ -21,6 +25,10 @@ question ─► Stage A  parse (rules; optional LLM, validated) ─► structure
 | `surveillance/api_query.py` | router: `/query`, `/api/query`, segments, frames, index rebuild and status |
 | `web/query.html`, `query.js`, `query.css` | the page |
 | `tests/test_query.py`, `tests/data/queries.jsonl` | 81 tests; synthetic labelled queries for X7 |
+| `surveillance/corridor_ask.py`, `surveillance/qwen_chat.py` | corridor mode: plan, compute, look; the Qwen client |
+| `surveillance/corridor/ask_facts.py`, `surveillance/corridor/busstop.py` | the stored corridor facts; the bus-stand check |
+| `tools/corridor_ask.py` | `index` (laptop), `describe` (server), `ask` (either) |
+| `tests/test_corridor_ask.py` | 29 tests on a synthetic corridor; Qwen replaced by a fake |
 
 ## The index
 Built only from rows the pipeline already wrote: `tracklets`, `violations`, `event_impact`, `runs`, `cameras`
@@ -128,3 +136,72 @@ questions (a query log does not exist yet; every question asked through the page
 Synthetic evaluation only; index quality is the tracker's quality; colour is approximate; no stop times unless a rule
 measured them; the reasoner sees a few frames, not the video; free-form language outside the vocabulary is matched
 only as keywords; Bangla questions are not parsed.
+
+## Corridor mode (the 11 Dec corridor videos)
+
+Why: on 13 Dec the live page could answer nothing. Its index is built from `tracklets`, which had no rows on the
+server, and the video reasoner was off (`VLM_BACKEND=off`). The corridor videos (docs/CORRIDOR.md) had been analysed
+on the laptop but never reached this page. Team decisions (13 Dec): **Qwen plans, code counts**; Qwen describes every
+corridor vehicle once; the page opens on the corridor with a switch to uploaded videos; and the bus-stand check
+(docs/CORRIDOR.md) can be asked about here.
+
+```
+question ─► plan     Qwen (qwen3-vl-plus) fills a small JSON plan, or the rule parser does when Qwen is off/fails;
+                     every field checked against the vocabulary, the cameras, the recorded times AND the question
+         ─► compute  code runs the plan over ask/facts.json: counts, lists, one vehicle's story, trips, traffic per
+                     minute, the bus-stand stops. Every number shown comes from here
+         ─► look     "why" and "what does it look like" questions only: Qwen gets <= 8 stored pictures (keyframes,
+                     bus-stand evidence, vehicle crops) with the computed facts, and must cite the pictures it used
+```
+
+Qwen never sees the videos. A question takes about 0.1 s without Qwen; with Qwen, planning takes a few seconds and a
+look up to a minute.
+
+**What is stored** (`tools/corridor_ask.py index` on the laptop, about 70 s, written to `view/ask/`, 27 MB):
+`facts.json` holds every corridor vehicle (2,809) with its sightings: the time, the speed averaged over the camera's
+view, how long it stood still, the lane (Shewra only, the one camera with all four lanes' paint measured), its crop
+and the plate read. It also holds the trips between cameras, the traffic per camera per clock minute, and the 50
+bus-stand stops. `frames/` holds a picture every 5 s of each recording (636 pictures). `busstop/` holds one evidence
+picture per stop. On the server: `<data>/corridor/view/ask/` (served by `/api/corridor/<file>`, staff only).
+Vehicle descriptions are written by Qwen on the server (`tools/corridor_ask.py describe --data <data>`, resumable)
+to `<data>/corridor/ask/descriptions.json`, outside `view/`, so the bucket sync never removes them.
+
+**Grounding.** A camera, plate, vehicle number, time or speed in Qwen's plan that the question does not contain is
+dropped and listed as "left out of Qwen's plan". Numbers must stand on their own in the question: the 40 in "12:40"
+is not a speed. A time outside 12:25–12:47 on 11 Dec gets "Nothing was recorded then" and no count (a zero would be
+a guess). A plan the operator edits on the page skips the question check, but not the data checks. Recording gaps
+inside the asked time are always stated.
+
+**Look.** The look answer is shown in a separate box, apart from the computed answer. It counts as a finding only
+when it cites at least one picture it was shown. Citations to pictures it was not shown are removed; "not enough to
+answer" is shown as such. For "why" questions the pictures are the bus-stand evidence from that time first, then
+frames spread over the time asked, then one frame from a free-flowing minute for comparison. Appearance searches
+("a bus with writing on its side") match words in the stored descriptions; Qwen then checks the top four against
+their crops.
+
+**HTTP** (`surveillance/api_query.py`): `GET /api/query/corridor` (what is stored, example questions, the
+vocabulary, whether Qwen is set up) and `POST /api/query/corridor` `{question, use_qwen?, plan?}`, both staff
+only. A question is audited as `query.corridor`. Each person may send at most 40 questions to Qwen in 10 minutes;
+after that the rule parser still answers. At most 3 questions are answered at once. Qwen settings are the ones the
+citation check already uses: `DASHSCOPE_API_KEY`, `QWEN_BASE_URL` and the optional `QWEN_QUERY_MODEL`
+(then `QWEN_REVIEW_MODEL`, then qwen3-vl-plus).
+
+**Cost and time**, measured on the server on 13 Dec (qwen3-vl-plus, Singapore price: 1.468 CNY per million input
+tokens, 11.743 CNY per million output tokens):
+
+| step | tokens in / out | time | cost |
+|---|---|---|---|
+| plan (every question with Qwen on) | about 1,135 / 20–45 | 0.9–1.9 s | about 0.002 CNY |
+| look ("why": 8 pictures and the facts) | 4,219 / 270 | 6.8 s | about 0.009 CNY |
+| descriptions (once; 6 vehicles a call, 2 crops each) | about 1,170 / 695 a call | about 8 s a call | about 0.01 CNY a call |
+
+So a question costs a fraction of a US cent. Describing the whole corridor took about 590 calls over four runs,
+599,378 tokens in and 366,565 out: about 5.2 CNY (under US$1), once. 2,786 of the 2,809 vehicles have a
+description. 20 have no saved picture. Alibaba's content filter refuses the pictures of 2 every time (HTTP 400
+"inappropriate content"), and Qwen leaves 1 out of its reply every time. `describe` sends only vehicles that have
+no description yet. `--batch 1` sends one vehicle a call, so a refused picture loses only its own vehicle.
+
+**Limits.** These are the measurements of one 22-minute recording set: colours are estimates, plates are OCR, and
+one vehicle number across cameras is re-identification (about 4 links in 5 right between neighbouring cameras).
+Lanes are known only at Shewra. A "why" answer is Qwen's reading of a few pictures, and the page says so.
+
