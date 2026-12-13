@@ -413,6 +413,16 @@ class DescribeTests(Scratch):
         r = CA.answer(c, "Find a bus with writing on its side", use_qwen=False)
         self.assertEqual({v["id"] for v in r["vehicles"]}, {2, 3})
 
+    def test_vehicles_without_pictures_are_not_counted_as_calls(self):
+        for vid in (1, 2):
+            for s in self.c.by_id[vid]["sightings"]:
+                (self.view / s["crop"]).unlink()
+        self.qwen(self.reply([]))
+        res = CA.describe_all(self.view, self.extra, batch=2, workers=1, log=lambda *a: None)
+        self.assertEqual(res["no_picture"], 2)
+        self.assertEqual((res["usage"]["calls"], res["usage"]["failed_calls"]), (2, 0))   # 4 vehicles, 2 a call
+        self.assertEqual(res["usage"]["not_in_reply"], 4)
+
 
 class ApiTests(Scratch):
     def setUp(self):

@@ -1358,12 +1358,13 @@ def describe_batch(c, vs) -> tuple:
         for _, _, data in crops:
             content.append(Q.image_part(data))
         sent.append((v, [rel for rel, _, _ in crops]))
+    no_picture = len(vs) - len(sent)            # nothing to show Qwen: such a vehicle cannot be described
     if not sent:
-        return {}, {"error": "no pictures", "tokens_in": 0, "tokens_out": 0}
+        return {}, {"error": "", "no_picture": no_picture, "tokens_in": 0, "tokens_out": 0}
     # ~115 tokens a vehicle on average; a reply cut off at the limit is not JSON and loses the whole batch
     r = Q.chat([{"role": "user", "content": content}], max_tokens=220 * len(sent) + 120, temperature=0.1, timeout=150)
     if r["error"]:
-        return {}, r
+        return {}, dict(r, no_picture=no_picture)
     obj = Q.json_object(r["text"]) or {}
     got, mismatched = {}, 0
     for item in obj.get("vehicles") or []:
@@ -1379,7 +1380,7 @@ def describe_batch(c, vs) -> tuple:
         clean["riders"] = item.get("riders") if isinstance(item.get("riders"), int) and not isinstance(item.get("riders"), bool) else None
         clean.update(crops=rels, model=r["model"])
         got[v["id"]] = clean
-    r = dict(r, mismatched=mismatched, short=len(sent) - len(got) - mismatched)
+    r = dict(r, mismatched=mismatched, short=len(sent) - len(got) - mismatched, no_picture=no_picture)
     return got, r
 
 
@@ -1406,12 +1407,16 @@ def describe_all(view_dir, extra_dir, limit=0, batch=6, workers=3, redo=False, l
         todo = todo[:limit]
     batches = [todo[i:i + batch] for i in range(0, len(todo), batch)]
     lock = threading.Lock()
+    seen = {"no_picture": 0}
     t0 = time.time()
     log(f"[describe] {len(todo)} vehicles in {len(batches)} calls, {workers} at a time, model {Q.model_name()}")
 
     def run(vs):
         got, r = describe_batch(c, vs)
         with lock:
+            seen["no_picture"] += int(r.get("no_picture") or 0)
+            if r.get("no_picture") == len(vs):
+                return 0                            # no vehicle had a picture, so nothing was asked
             usage["calls"] += 1
             usage["tokens_in"] += int(r.get("tokens_in") or 0)
             usage["tokens_out"] += int(r.get("tokens_out") or 0)
@@ -1434,5 +1439,6 @@ def describe_all(view_dir, extra_dir, limit=0, batch=6, workers=3, redo=False, l
 
     with ThreadPoolExecutor(max_workers=max(1, workers)) as ex:
         n = sum(ex.map(run, batches))
-    return {"described_now": n, "described_total": len(done), "vehicles": len(c.vehicles), "usage": usage,
-            "seconds": round(time.time() - t0, 1), "file": str(out_file)}
+    return {"described_now": n, "described_total": len(done), "vehicles": len(c.vehicles),
+            "no_picture": seen["no_picture"], "usage": usage, "seconds": round(time.time() - t0, 1),
+            "file": str(out_file)}
