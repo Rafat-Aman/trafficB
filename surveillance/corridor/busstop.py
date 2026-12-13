@@ -179,30 +179,62 @@ def ground_to_proxy(cal_rec, Hf, video, cam_s, x_mid, s_d):
 
 
 def draw_evidence(img, video, boxes, bay_px=None, title=""):
-    """Boxes [(full-res box, BGR colour, label)] and the bay outline on a proxy frame (in place)."""
+    """Boxes [(full-res box, BGR colour, label)] and the bay outline on a proxy frame (in place). Labels sit on a dark
+    plate above their box and move out of each other's way (the first box, the stop itself, is placed first)."""
     import cv2
     sc = float(video["scale"])
+    H, W = img.shape[:2]
+    labels = []
     if bay_px is not None and np.all(np.isfinite(bay_px)):
         over = img.copy()
         cv2.fillPoly(over, [bay_px.astype(np.int32)], (255, 170, 40))
         cv2.addWeighted(over, 0.22, img, 0.78, 0, img)
         cv2.polylines(img, [bay_px.astype(np.int32)], True, (255, 170, 40), 2, cv2.LINE_AA)
-        top = bay_px[np.argmin(bay_px[:, 1])]
-        _label(img, "bus bay", (int(top[0]), max(18, int(top[1]) - 6)), (255, 170, 40))
     for box, colour, label in boxes:
         x1, y1, x2, y2 = (int(round(v * sc)) for v in box)
         cv2.rectangle(img, (x1, y1), (x2, y2), colour, 3, cv2.LINE_AA)
         if label:
-            _label(img, label, (x1, max(18, y1 - 6)), colour)
+            labels.append((label, colour, (x1, y1, x2, y2)))
+    placed = []
     if title:
-        _label(img, title, (10, 24), (255, 255, 255), scale=0.6)
+        placed.append(_plate(img, title, 6, 6, (255, 255, 255), 0.6))
+    for text, colour, (x1, y1, x2, y2) in labels:
+        placed.append(_place_label(img, text, colour, (x1, y1, x2, y2), placed, W, H))
+    if bay_px is not None and np.all(np.isfinite(bay_px)):
+        top = bay_px[np.argmin(bay_px[:, 1])]
+        placed.append(_place_label(img, "bus bay", (255, 170, 40), (int(top[0]), int(top[1]), int(top[0]), int(top[1])),
+                                   placed, W, H, scale=0.5))
     return img
 
 
-def _label(img, text, org, colour, scale=0.55):
+def _overlap(a, b) -> bool:
+    return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+
+
+def _place_label(img, text, colour, box, placed, W, H, scale=0.55):
+    """The label above its box if that spot is free, else just inside its top, below it, or further up."""
     import cv2
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 4, cv2.LINE_AA)
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
+    (w, h), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    pw, ph = w + 8, h + base + 6
+    x1, y1, x2, y2 = box
+    x = min(max(0, x1), max(0, W - pw))
+    for y in [y1 - ph - 2, y1 + 3, y2 + 3] + [y1 - ph - 2 - k * (ph + 2) for k in range(1, 6)]:
+        r = (x, y, x + pw, y + ph)
+        if y >= 0 and y + ph <= H and not any(_overlap(r, q) for q in placed):
+            return _plate(img, text, x, y, colour, scale)
+    return _plate(img, text, x, min(max(0, y1 - ph - 2), H - ph), colour, scale)
+
+
+def _plate(img, text, x, y, colour, scale):
+    """Text on a dark plate with its top-left at (x, y) -> the plate's rectangle."""
+    import cv2
+    (w, h), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    r = (int(x), int(y), int(x + w + 8), int(y + h + base + 6))
+    over = img.copy()
+    cv2.rectangle(over, (r[0], r[1]), (r[2], r[3]), (20, 20, 20), -1)
+    cv2.addWeighted(over, 0.72, img, 0.28, 0, img)
+    cv2.putText(img, text, (r[0] + 4, r[1] + 3 + h), cv2.FONT_HERSHEY_SIMPLEX, scale, colour, 1, cv2.LINE_AA)
+    return r
 
 
 def read_proxy_frame(video_file, video, f):
