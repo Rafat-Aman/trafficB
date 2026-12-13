@@ -1318,6 +1318,7 @@ double-decker bus, CNG auto-rickshaw, leguna, motorbike, bicycle, rickshaw, truc
   riders: for a two-wheeler, how many people are on it, else null
   notable: anything else that would help find it again (roof rack, advertising wrap, damage, open door...) or ""
   summary: at most 15 words
+Keep every other field under 12 words.
 Each vehicle is labelled V1, V2, ... before its pictures, with the detector's class, which is a hint and can be \
 wrong. If one vehicle's pictures seem to show different vehicles, describe the first picture.
 Reply with one JSON object only, one entry per vehicle in the order given, "id" being its label and "detector" the \
@@ -1359,7 +1360,8 @@ def describe_batch(c, vs) -> tuple:
         sent.append((v, [rel for rel, _, _ in crops]))
     if not sent:
         return {}, {"error": "no pictures", "tokens_in": 0, "tokens_out": 0}
-    r = Q.chat([{"role": "user", "content": content}], max_tokens=130 * len(sent) + 80, temperature=0.1, timeout=120)
+    # ~115 tokens a vehicle on average; a reply cut off at the limit is not JSON and loses the whole batch
+    r = Q.chat([{"role": "user", "content": content}], max_tokens=220 * len(sent) + 120, temperature=0.1, timeout=150)
     if r["error"]:
         return {}, r
     obj = Q.json_object(r["text"]) or {}
@@ -1377,7 +1379,7 @@ def describe_batch(c, vs) -> tuple:
         clean["riders"] = item.get("riders") if isinstance(item.get("riders"), int) and not isinstance(item.get("riders"), bool) else None
         clean.update(crops=rels, model=r["model"])
         got[v["id"]] = clean
-    r = dict(r, mismatched=mismatched)
+    r = dict(r, mismatched=mismatched, short=len(sent) - len(got) - mismatched)
     return got, r
 
 
@@ -1398,6 +1400,7 @@ def describe_all(view_dir, extra_dir, limit=0, batch=6, workers=3, redo=False, l
     done = doc.setdefault("vehicles", {})
     usage = doc.setdefault("usage", {"calls": 0, "tokens_in": 0, "tokens_out": 0, "failed_calls": 0})
     usage.setdefault("mismatched", 0)
+    usage.setdefault("not_in_reply", 0)
     todo = [v for v in c.vehicles if redo or str(v["id"]) not in done]
     if limit:
         todo = todo[:limit]
@@ -1413,6 +1416,9 @@ def describe_all(view_dir, extra_dir, limit=0, batch=6, workers=3, redo=False, l
             usage["tokens_in"] += int(r.get("tokens_in") or 0)
             usage["tokens_out"] += int(r.get("tokens_out") or 0)
             usage["mismatched"] += int(r.get("mismatched") or 0)
+            if not r.get("error") and r.get("short"):
+                usage["not_in_reply"] += int(r["short"])
+                log(f"[describe] {r['short']} vehicle(s) missing from a reply (cut off or skipped); run again to retry them")
             if r.get("error"):
                 usage["failed_calls"] += 1
                 log(f"[describe] a call failed: {r['error']}")
