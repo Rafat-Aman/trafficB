@@ -3,6 +3,7 @@ models/plate_detector.onnx
 models/bd_plate_chars.pt
 models/bd_plate_ocr_v4_best.pt
 models/helmet_cls.pt
+models/person_det.pt
 tools/field_test.py
 vehicle_tracker.py
 violations/**/*.py

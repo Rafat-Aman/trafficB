@@ -14,6 +14,7 @@ import platform
 import sys
 from pathlib import Path
 
+import numpy as np
 from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,19 +129,60 @@ class Detector:
         Path(self.tracker_cfg).unlink(missing_ok=True)
 
 
-class HelmetDetector:
-    """Callable for the V6 rule: motorbike crop -> probability that someone on it has no helmet."""
+def square(crop, fill=114):
+    """The crop centred on a grey square (letterbox). Ultralytics classifiers resize the SHORT side to imgsz and then
+    centre-crop a square, so a tall motorbike crop (about 2.5 x as tall as wide) lost its top and bottom: the riders'
+    heads were never seen (found 2026-12-13; on 20261127_163642 and the Kuril clip, padding is what lets the classifier
+    see bare heads from behind). Padding keeps the whole crop."""
+    h, w = crop.shape[:2]
+    if h == w:
+        return crop
+    n = max(h, w)
+    out = np.full((n, n) + crop.shape[2:], fill, crop.dtype)
+    y, x = (n - h) // 2, (n - w) // 2
+    out[y:y + h, x:x + w] = crop
+    return out
 
-    def __init__(self, model_path, imgsz=224):
+
+PERSON_MODEL = "person_det.pt"   # COCO YOLOv8n: finds the people sitting on a motorbike (violations/helmet.rider_box)
+PERSON_IMGSZ = 320
+
+
+class HelmetDetector:
+    """Callable for the V6 rule: motorbike crop -> probability that someone on it has no helmet. If models/person_det.pt
+    is there (or person_path is given) it also finds people in an image (persons / persons_batch), so the rule can crop
+    the bike together with its riders; person_path=False turns that off."""
+
+    def __init__(self, model_path, imgsz=224, person_path=None):
         model_path = Path(model_path)
         self.model = YOLO(str(model_path), task="classify")
         self.imgsz = imgsz
         self.bare = next(i for i, n in self.model.names.items() if "no" in n.lower())
         self.kw = {} if model_path.suffix == ".mlpackage" else {"device": pick_device()}
+        if person_path is None:
+            person_path = MODELS_DIR / PERSON_MODEL
+        self.person_model = None
+        if person_path and Path(person_path).exists():
+            self.person_model = YOLO(str(person_path), task="detect")
+            self.person_cls = next(i for i, n in self.person_model.names.items() if n == "person")
+        if self.person_model is None:
+            self.persons = None   # the rule then uses its fixed crop
 
     def __call__(self, crop):
-        r = self.model.predict(crop, imgsz=self.imgsz, verbose=False, **self.kw)[0]
+        r = self.model.predict(square(crop), imgsz=self.imgsz, verbose=False, **self.kw)[0]
         return float(r.probs.data[self.bare])
+
+    def persons_batch(self, imgs, conf=0.2):
+        """[[(x1, y1, x2, y2, conf), ...] per image]: the people the person model finds, in each image's pixels."""
+        out = []
+        for i in range(0, len(imgs), 32):
+            for r in self.person_model.predict(imgs[i:i + 32], imgsz=PERSON_IMGSZ, classes=[self.person_cls], conf=conf,
+                                               verbose=False, **self.kw):
+                out.append([(*map(float, b), float(c)) for b, c in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist())])
+        return out
+
+    def persons(self, img):
+        return self.persons_batch([img])[0]
 
 
 def find_helmet_model():

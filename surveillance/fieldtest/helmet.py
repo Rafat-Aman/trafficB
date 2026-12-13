@@ -9,9 +9,12 @@ can be changed and the stage re-run in seconds without touching the 8K video aga
     python tools/field_test.py replay --out CACHE --video V --only-consumers helmet      # makes helmet/crops/ + crops.json
     python tools/field_test.py stage helmet --out CACHE [--opt n_label=80 --opt directions=toward,away]
 
-CROP GEOMETRY is the live site's (violations/helmet.py: the classifier was trained on exactly these crops): the motorbike
-box grown by 0.45 of its height at the top and 0.08 of its width at the sides, so the riders' heads are inside. The same
-exclusions apply: a bike with another bike / bicycle / rickshaw / van beside or right above it (their heads fall into the
+CROP GEOMETRY is the live site's (violations/helmet.py rider_box, since 2026-12-13): the motorbike box together with the
+people a person detector finds sitting on it, grown like the classifier's training crops; with no rider found, the box
+grown by 0.45 of its height at the top and 0.08 of its width at the sides (the old crop, which cut the heads off bikes
+seen from above and behind). The harvest saves the larger CONTEXT crop (violations/helmet.context_box) and the stage finds
+the riders in it, so the stage can still be re-run without the video. A crops.json without "geometry": "context" (made
+before 2026-12-13) holds the old fixed crops; they are classified as they are. The same exclusions apply: a bike with another bike / bicycle / rickshaw / van beside or right above it (their heads fall into the
 crop), and (added here) a box cut by the frame edge, a box under MIN_SAVE_PX tall.
 
 WHICH CROPS. Per track at most one sighting per EVAL_SEC is looked at; the track keeps up to MAX_CROPS of them spread over its
@@ -25,7 +28,8 @@ DECISION per motorbike track (run()):
         not_moving      parked or stopped (live: min 5 km/h): someone sitting on a parked bike is not riding. Not classified.
         direction       moving away from the camera or across it: the driver is hidden by the pillion and a black helmet
                         looks like hair (live rule measured: none of 28 from-behind reports was a confirmed bare head).
-                        Only "toward" is judged unless opts directions= says otherwise. The crops ARE classified and the
+                        "toward" and "away" are judged (away only since 2026-12-13, with the rider crop) unless opts
+                        directions= says otherwise. The crops ARE classified and the
                         vote the bike would have got is kept in `vote_if_judged`, so the pod run shows what judging
                         from behind would do.
         no_crops / too_few / too_small / unsure / mixed   see decide().
@@ -54,7 +58,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from violations.helmet import HEAD_LEVEL, NoHelmet
+from violations.helmet import HEAD_LEVEL, NoHelmet, context_box, rider_box
 
 from .cache import iter_frames
 
@@ -87,7 +91,7 @@ MIN_BARE_VOTES, MIN_BARE_RATIO = 4, 0.75     # the live rule's numbers (looser 3
                                              # first: a wrong fine is worse than a missed one (lead decision 2026-11-17)
 MIN_HELMET_VOTES = 2
 MOVE_MIN = 0.5            # a bike that moved less than this x its own height (first to last fifth of its track) is parked
-DEFAULT_DIRECTIONS = ("toward",)
+DEFAULT_DIRECTIONS = ("toward", "away")
 N_LABEL = 80              # label pool size per video
 PATH_MAX_POINTS = 40
 BATCH = 32
@@ -96,6 +100,8 @@ TITLE = "No helmet"
 CODE = "V6"
 SUBDIR = "helmet"
 
+
+GEOMETRY = "context"      # crops.json marker: the saved crops are context_box crops (riders found by the stage)
 
 # ============================================================ geometry and scoring
 
@@ -229,7 +235,7 @@ class HelmetHarvester:
         elif crowded(o.box, o.tid, objs):
             tr.skipped["overlap"] += 1
         else:
-            cx0, cy0, cx1, cy1 = head_crop_box(o.box, W, H)
+            cx0, cy0, cx1, cy1 = context_box(o.box, W, H)
             crop = frame[cy0:cy1, cx0:cx1]
             if crop.size == 0:
                 tr.skipped["empty"] += 1
@@ -268,7 +274,7 @@ class HelmetHarvester:
     def finish(self):
         for tid in list(self.live):
             self._close(tid)
-        doc = {"version": 1, **self.meta, "max_crops": MAX_CROPS, "min_save_px": MIN_SAVE_PX, "eval_sec": EVAL_SEC,
+        doc = {"version": 1, "geometry": GEOMETRY, **self.meta, "max_crops": MAX_CROPS, "min_save_px": MIN_SAVE_PX, "eval_sec": EVAL_SEC,
                "tracks": {str(k): v for k, v in sorted(self.records.items())}}
         tmp = self.dir / "crops.json.tmp"
         tmp.write_text(json.dumps(doc, indent=1) + "\n")
@@ -362,13 +368,15 @@ def load_classifier(path=None):
 
 
 def classify(det, crops, batch=BATCH):
-    """P(bare) for each BGR crop. A HelmetDetector is run in batches (same per-image preprocessing as one call at a time);
+    """P(bare) for each BGR crop. A HelmetDetector is run in batches (same per-image preprocessing as one call at a time,
+    including the square letterbox: see surveillance.detector.square);
     any other callable crop -> P is called once per crop."""
     if getattr(det, "model", None) is None or not hasattr(det, "bare"):
         return [float(det(c)) for c in crops]
+    from surveillance.detector import square
     out = []
     for i in range(0, len(crops), batch):
-        for r in det.model.predict(crops[i:i + batch], imgsz=det.imgsz, verbose=False, **det.kw):
+        for r in det.model.predict([square(c) for c in crops[i:i + batch]], imgsz=det.imgsz, verbose=False, **det.kw):
             out.append(float(r.probs.data[det.bare]))
     return out
 
@@ -468,10 +476,25 @@ def write_pool(out, cands, n_label, log=print):
     return len(chosen)
 
 
-def run(cache_dir, opts, classifier=None, log=print):
+def cut_rider_crop(c, img, persons):
+    """The classifier crop out of a saved context crop. c: its crops.json entry (box and crop_box in frame pixels, scale
+    of the saved JPEG); persons: [(x1, y1, x2, y2, conf)] in the JPEG's pixels. -> (crop, riders found)."""
+    s = float(c.get("scale") or 1.0)
+    ox, oy, ex, ey = c["crop_box"]
+    fp = [((a / s) + ox, (b / s) + oy, (cc / s) + ox, (d / s) + oy, q) for a, b, cc, d, q in persons]
+    (rx0, ry0, rx1, ry1), n = rider_box(c["box"], fp, ex, ey, EXPAND_TOP, EXPAND_SIDE)
+    h, w = img.shape[:2]
+    x0, y0 = max(0, int((max(rx0, ox) - ox) * s)), max(0, int((max(ry0, oy) - oy) * s))
+    x1, y1 = min(w, int(round((rx1 - ox) * s))), min(h, int(round((ry1 - oy) * s)))
+    crop = img[y0:y1, x0:x1]
+    return (crop if crop.size else img), n
+
+
+def run(cache_dir, opts, classifier=None, log=print, persons=None):
     """Post stage. opts: model= (classifier path), n_label= (label pool size, default 80), directions= (comma list of
     toward,away,across: which way a bike must move to be judged, default toward), min_votes=, min_ratio= (the vote),
-    min_px=, min_crops=, batch=. `classifier`: a callable crop -> P(bare) replacing the real model (tests)."""
+    min_px=, min_crops=, batch=. `classifier`: a callable crop -> P(bare) replacing the real model (tests); `persons`: a
+    callable [img] -> [[(x1, y1, x2, y2, conf)]] replacing the person model (tests; default: the classifier's own)."""
     t_start = time.time()
     cache_dir = Path(cache_dir)
     out = cache_dir / SUBDIR
@@ -508,27 +531,40 @@ def run(cache_dir, opts, classifier=None, log=print):
                 todo += [(tid, i) for i, c in enumerate(rec["crops"]) if c["height"] >= params["min_px"]]
 
     det = classifier if classifier is not None else (load_classifier(opts.get("model")) if todo else None)
-    probs = {}
+    context = index.get("geometry") == GEOMETRY
+    find = persons if persons is not None else (getattr(det, "persons_batch", None) if getattr(det, "persons", None)
+                                                else None)
+    if not context:
+        crop_mode = "fixed (crops.json made before the rider crop)"
+    elif find is None:
+        crop_mode = "fixed (no person model)"
+    else:
+        crop_mode = "riders"
+    probs, riders = {}, {}
     for lo in range(0, len(todo), batch * 8):       # read the JPEGs a few batches at a time: bounded memory
         part, imgs = [], []
         for tid, i in todo[lo:lo + batch * 8]:
             img = cv2.imread(str(cache_dir / records[tid]["crops"][i]["file"]))
             if img is not None:
                 part.append((tid, i)), imgs.append(img)
+        if context and imgs:
+            found = find(imgs) if find is not None else [[] for _ in imgs]
+            for k, (key, img, ps) in enumerate(zip(part, imgs, found)):
+                imgs[k], riders[key] = cut_rider_crop(records[key[0]]["crops"][key[1]], img, ps)
         for key, p in zip(part, classify(det, imgs, batch) if imgs else []):
             probs[key] = round(float(p), 4)
-    log(f"helmet: {len(records)} motorbike tracks ({len(facts)} kept), {len(probs)} crops classified")
+    log(f"helmet: {len(records)} motorbike tracks ({len(facts)} kept), {len(probs)} crops classified, crop: {crop_mode}")
 
     tracks, events, pool_cands = {}, [], []
     for tid, fa in sorted(facts.items()):
         rec = records[tid]
         crops = [{"file": c["file"], "f": c["f"], "t": c["t"], "height": c["height"], "box": c["box"], "score": c["score"],
-                  "p": probs.get((tid, i))} for i, c in enumerate(rec["crops"])]
+                  "p": probs.get((tid, i)), "riders": riders.get((tid, i))} for i, c in enumerate(rec["crops"])]
         d = decide(crops, rec, params["min_px"], params["min_crops"], params["min_votes"], params["min_ratio"])
         entry = {"tid": tid, "cls": BIKE, "status": d["status"], "code": d["code"], "reason": d["reason"],
                  "confidence": d["confidence"], "direction": fa["direction"], "moving": fa["moving"],
                  "purity": fa["purity"], "n_frames": fa["n_frames"], "mean_height": fa["mean_h"], "votes": d["votes"],
-                 "crops": [{k: c[k] for k in ("file", "f", "t", "height", "p")} for c in crops], "best_crop": None}
+                 "crops": [{k: c[k] for k in ("file", "f", "t", "height", "p", "riders")} for c in crops], "best_crop": None}
         if d["bare"]:
             entry["best_crop"] = d["bare"][0]["file"]
         if not fa["moving"]:
@@ -560,7 +596,7 @@ def run(cache_dir, opts, classifier=None, log=print):
                "label_pool_candidates": len(pool_cands),
                "model": str(getattr(getattr(det, "model", None), "ckpt_path", None) or "") or None,
                "device": str((getattr(det, "kw", None) or {}).get("device", "cpu")) if det is not None else None,
-               "directions_judged": list(directions), "seconds": round(time.time() - t_start, 1)}
+               "directions_judged": list(directions), "crop": crop_mode, "seconds": round(time.time() - t_start, 1)}
     (out / "helmet.json").write_text(json.dumps({"version": 1, "params": params, "summary": summary, "tracks": tracks},
                                                 indent=1) + "\n")
     (out / "events.json").write_text(json.dumps({"version": 1, "events": events}, indent=1) + "\n")

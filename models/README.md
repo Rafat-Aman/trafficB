@@ -4,6 +4,7 @@
 |---|---|---|
 | `bd_vehicles_best_*.mlpackage` | Vehicle detection (CoreML export of `../bd_vehicles_best.pt`, created on first run) | everything |
 | `helmet_cls.pt` / `.mlpackage` | Is anyone on this motorbike bare-headed? (image classifier) | V6 |
+| `person_det.pt` | People (COCO YOLOv8n, Ultralytics, unchanged): finds who sits on a motorbike so the V6 crop holds their heads | V6 |
 | `plate_detector.onnx` | Number-plate detection | plate reading |
 | `bd_plate_chars.pt` | Bangla plate character detection (digits, city, "metro", class letter) | plate reading |
 | `reid/reid_resnet50_ibn_a_320_syn_exclS02.pth` (team's CityFlowV2 ReID, ResNet50-IBN-a) | The better appearance vector for recognising a vehicle on another camera; computed in the background, ~1 s per vehicle | cross-camera Re-ID |
@@ -24,6 +25,12 @@ All numbers below were measured on data **not used for training or threshold tun
 > flagging at P >= 0.5: the old model flagged 144 crops (3 bare-headed, 126 helmeted); the new one flags 39 (3
 > bare-headed, 8 helmeted, the rest too small to tell). The live rule now counts a sighting as bare at P >= 0.6 (was
 > 0.8). The CoreML copy was removed (it held the old model). The text below describes the old model.
+>
+> **2026-12-13, crop.** The crop is no longer the motorbike box plus a fixed 0.45 of its height: seen from above and
+> behind, the box often stops at the riders' shoulders and that cut the heads off (two bare heads on a bike going away
+> in 20261127_163642 were scored "helmet"). `person_det.pt` (COCO YOLOv8n) finds the people sitting on the bike and the
+> crop is bike + riders, padded like the EdgeVision training crops (`violations/helmet.py` `rider_box`); the old crop
+> is the fallback when no rider is found. Bikes going away from the camera are judged again.
 
 **Model:** YOLO11s-cls (Ultralytics, ImageNet-pretrained), 224 px, fine-tuned for 14 epochs on the Apple M5 GPU.
 It sees one crop per motorbike (riders included) and outputs P(someone on it is bare-headed).

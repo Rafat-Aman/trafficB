@@ -34,13 +34,15 @@ class HelmetRuleTests(unittest.TestCase):
         from violations.helmet import NoHelmet
         d = NoHelmet.DEFAULTS
         self.assertEqual((d["helmet_prob"], d["min_votes"], d["min_ratio"], d["directions"]),
-                         (0.5, 4, 0.75, ["toward_camera"]))
+                         (0.5, 4, 0.75, ["toward_camera", "away_from_camera"]))
 
     def test_toward_camera_is_judged(self):
         self.assertEqual(codes(self.run_bike([0.9] * 10)), ["V6"])
 
-    def test_away_from_camera_is_not_judged(self):
-        self.assertEqual(self.run_bike([0.9] * 10, heading=-1), [])
+    def test_away_from_camera_is_judged_since_the_rider_crop(self):
+        self.assertEqual(codes(self.run_bike([0.9] * 10, heading=-1)), ["V6"])
+        ov = {"helmet": {"directions": ["toward_camera"]}}           # the old setting still works
+        self.assertEqual(self.run_bike([0.9] * 10, heading=-1, overrides=ov), [])
 
     def test_unknown_heading_is_not_judged_yet(self):
         self.assertEqual(self.run_bike([0.9] * 10, heading=0), [])

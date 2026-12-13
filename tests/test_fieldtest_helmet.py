@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from surveillance.fieldtest import cache, harvest, helmet, stages  # noqa: E402
 from surveillance.fieldtest.cache import Obj  # noqa: E402
+from violations.helmet import context_box, is_rider, rider_box  # noqa: E402
 
 W, H, FPS = 1000, 1400, 30.0
 META = {"video": "x.mp4", "width": W, "height": H, "fps": FPS, "n_frames": 0, "rotation": 0, "step": 1,
@@ -152,14 +153,14 @@ class ConsumerTests(unittest.TestCase):
         self.assertEqual(rec["n_seen"], 12)             # one look per 0.25 s
         self.assertLess(crops[0]["t"], 0.6)
         self.assertGreater(crops[-1]["t"], 2.3)
-        self.assertEqual(doc["version"], 1)
+        self.assertEqual((doc["version"], doc["geometry"]), (1, "context"))
         for c in crops:
             p = h.dir / c["file"]
             self.assertEqual(c["file"], f"helmet/crops/1_{c['f']}.jpg")
             img = cv2.imread(str(p))
             x0, y0, x1, y1 = c["crop_box"]
             self.assertEqual(img.shape[:2], (y1 - y0, x1 - x0))
-            self.assertEqual((x0, y0, x1, y1), helmet.head_crop_box(c["box"], W, H))
+            self.assertEqual((x0, y0, x1, y1), context_box(c["box"], W, H))     # riders are found by the stage
             self.assertEqual(c["height"], 200.0)
         self.assertEqual(len(list((h.dir / "helmet" / "crops").glob("*.jpg"))), len(crops))
 
@@ -388,9 +389,12 @@ BIKES = [
 
 
 class StageTests(unittest.TestCase):
+    """Run with directions=toward (the default before 2026-12-13) so the direction exclusion is still exercised; the
+    default (toward and away) is test_default_judges_bikes_from_behind."""
+
     def setUp(self):
         self.fc = FakeCache(self, BIKES)
-        self.summary = self.fc.run()
+        self.summary = self.fc.run({"directions": "toward"})
         self.tracks = self.fc.helmet_json()["tracks"]
 
     def test_stage_is_registered_after_indicators_and_before_rules(self):
@@ -471,8 +475,9 @@ class StageTests(unittest.TestCase):
         self.assertEqual(d["thresholds"], {"bare_p": 0.6, "helmet_p": 0.5, "min_votes": 4, "min_ratio": 0.75})
         json.dumps(doc)
 
-    def test_directions_option_judges_bikes_from_behind(self):
-        self.fc.run({"directions": "toward,away"})
+    def test_default_judges_bikes_from_behind(self):
+        s = self.fc.run()
+        self.assertEqual(s["directions_judged"], ["toward", "away"])
         got = {int(t): e["status"] for t, e in self.fc.helmet_json()["tracks"].items()}
         self.assertEqual(got[6], "bare_headed")
         self.assertEqual(got[12], "cannot_tell")
@@ -640,6 +645,95 @@ class RealClassifierTests(unittest.TestCase):
         for e in json.loads((fc.dir / "helmet" / "helmet.json").read_text())["tracks"].values():
             self.assertTrue(all(0.0 <= c["p"] <= 1.0 for c in e["crops"]))
             self.assertIn(e["status"], ("bare_headed", "helmeted", "cannot_tell"))
+
+
+# ---------------------------------------------------------------- rider crop (2026-12-13)
+
+class RiderCropTests(unittest.TestCase):
+    """The classifier crop is the bike + the people on it: a box that stops at the riders' shoulders must still give a
+    crop with their heads (20261127_163642 track 1164: the fixed 0.45 headroom cut both bare heads off)."""
+
+    BOX = (400.0, 500.0, 500.0, 700.0)        # bike box 100 x 200, ending at the shoulders
+
+    def test_no_rider_found_gives_the_old_fixed_crop(self):
+        self.assertEqual(rider_box(self.BOX, [], 1000, 1000), ((392, 410, 508, 700), 0))
+
+    def test_riders_heads_above_the_box_are_inside_the_crop(self):
+        driver = (410.0, 300.0, 490.0, 650.0, 0.9)         # head 200 px above the box top: 1.0 x its height
+        (x0, y0, x1, y1), n = rider_box(self.BOX, [driver], 1000, 1000)
+        self.assertEqual(n, 1)
+        self.assertLess(y0, 300)                             # the head and a little room above it
+        self.assertEqual(y0, int(300 - 0.08 * 400))         # padded like the training crops
+        self.assertEqual((x0, x1, y1), (int(400 - 0.04 * 100), int(500 + 0.04 * 100), 700))
+
+    def test_a_pillion_hidden_behind_the_driver_counts(self):
+        pillion = (420.0, 380.0, 480.0, 495.0, 0.8)          # head and shoulders only, ending at the bike's top
+        self.assertTrue(is_rider(self.BOX, pillion))
+
+    def test_people_who_are_not_on_the_bike_are_left_out(self):
+        for name, p in [("beside it", (520.0, 450.0, 600.0, 700.0)), ("far above", (410.0, 100.0, 490.0, 260.0)),
+                        ("only clipping its edge", (470.0, 400.0, 600.0, 690.0)), ("low confidence", (410.0, 300.0, 490.0, 650.0, 0.1))]:
+            self.assertEqual(rider_box(self.BOX, [p], 1000, 1000)[1], 0, name)
+
+    def test_live_rule_crops_bike_and_riders_when_the_detector_finds_people(self):
+        from violations.helmet import NoHelmet
+        frame = noise_frame(h=1000, w=1000)
+        got, seen = [], []
+
+        class Det:
+            def __call__(self, crop):
+                got.append(crop.copy())
+                return 0.1
+
+            def persons(self, img):                            # one person, in the context crop's pixels
+                seen.append(img.shape)
+                x0, y0, _, _ = context_box(RiderCropTests.BOX, 1000, 1000)
+                return [(410.0 - x0, 300.0 - y0, 490.0 - x0, 650.0 - y0, 0.9)]
+
+        obs = SimpleNamespace(tid=1, cls="Motorbike", road=SimpleNamespace(contains=lambda p: True), purity=1.0,
+                              heading=1, point=(0, 0), time_s=0.0, bbox=self.BOX, kph=20.0)
+        NoHelmet(detector=Det()).update(obs, SimpleNamespace(scene=SimpleNamespace(observations=[obs]), frame=frame))
+        (x0, y0, x1, y1), _ = rider_box(self.BOX, [(410.0, 300.0, 490.0, 650.0, 0.9)], 1000, 1000)
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(np.array_equal(got[0], frame[y0:y1, x0:x1]))
+
+    def test_stage_cuts_the_rider_crop_out_of_the_saved_context_crop(self):
+        box = list(self.BOX)
+        cb = list(context_box(self.BOX, 1000, 1000))
+        img = np.zeros((cb[3] - cb[1], cb[2] - cb[0], 3), np.uint8)
+        img[300 - cb[1]:, :] = 255                       # white from the head down: the rider crop is mostly white
+        for scale in (1.0, 0.5):
+            small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+            person = [(v - o) * scale for v, o in zip((410.0, 300.0, 490.0, 650.0), cb[:2] * 2)] + [0.9]
+            crop, n = helmet.cut_rider_crop({"box": box, "crop_box": cb, "scale": scale}, small, [person])
+            self.assertEqual(n, 1)
+            (x0, y0, x1, y1), _ = rider_box(self.BOX, [(410.0, 300.0, 490.0, 650.0, 0.9)], 1000, 1000)
+            self.assertAlmostEqual(crop.shape[0], (y1 - y0) * scale, delta=2)
+            self.assertAlmostEqual(crop.shape[1], (x1 - x0) * scale, delta=2)
+            self.assertGreater(crop.mean(), 200)
+
+    def test_the_classifier_sees_the_whole_crop(self):
+        # Ultralytics classifiers centre-crop a square: a tall crop lost the heads at its top. square() pads instead.
+        from surveillance.detector import square
+        tall = np.full((250, 100, 3), 7, np.uint8)
+        sq = square(tall)
+        self.assertEqual(sq.shape, (250, 250, 3))
+        self.assertTrue(np.array_equal(sq[:, 75:175], tall))
+        self.assertTrue((sq[:, :75] == 114).all() and (sq[:, 175:] == 114).all())
+        self.assertEqual(square(np.zeros((40, 90, 3), np.uint8)).shape, (90, 90, 3))
+        self.assertIs(square(sq), sq)
+
+    def test_stage_uses_riders_only_for_context_crops(self):
+        fc = FakeCache(self, [{"tid": 1, "crops": six(0.95)}])
+        calls = []
+        stub = lambda imgs: calls.append(len(imgs)) or [[] for _ in imgs]
+        s = helmet.run(fc.dir, {}, classifier=lambda c: float(c.mean()) / 255.0, log=quiet, persons=stub)
+        self.assertEqual((calls, s["crop"]), ([], "fixed (crops.json made before the rider crop)"))
+        doc = json.loads((fc.dir / "helmet" / "crops.json").read_text())
+        doc["geometry"] = "context"
+        (fc.dir / "helmet" / "crops.json").write_text(json.dumps(doc))
+        s = helmet.run(fc.dir, {}, classifier=lambda c: float(c.mean()) / 255.0, log=quiet, persons=stub)
+        self.assertEqual((sum(calls), s["crop"], s["bare_headed"]), (6, "riders", 1))
 
 
 if __name__ == "__main__":
