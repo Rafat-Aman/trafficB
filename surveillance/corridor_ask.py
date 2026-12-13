@@ -1143,14 +1143,14 @@ def verify_looks(c, question, plan, cards):
     pics, facts = [], []
     for v in cards:
         d = c.descriptions.get(v["id"]) or {}
-        facts.append(f"V{v['id']}: {v['cls']}, stored description: {d.get('summary') or 'none'}")
+        facts.append(f"{v['label']}: {v['cls']}, stored description: {d.get('summary') or 'none'}")
         crops = [s for s in v["sightings"] if s.get("crop")][:2]
         for s in crops:
-            pics.append({"rel": s["crop"], "label": f"vehicle V{v['id']} at {s['camera']}, {s['time']}"})
+            pics.append({"rel": s["crop"], "label": f"vehicle {v['label']} at {s['camera']}, {s['time']}"})
     for i, p in enumerate(pics, 1):
         p["id"] = f"P{i}"
     q = (f"{question}\nThe text search over the stored descriptions picked the vehicles below for: "
-         f"{', '.join(plan['appearance'])}. Say which of them really show it in their pictures (name them as V<number>).")
+         f"{', '.join(plan['appearance'])}. Say which of them really show it in their pictures (name them as DV-<number>).")
     return ask_qwen_look(c, q, facts, pics)
 
 
@@ -1165,12 +1165,12 @@ def do_look(c, plan, question, use_qwen):
     for r in rows:
         v = r["v"]
         d = c.descriptions.get(v["id"]) or {}
-        facts.append(f"V{v['id']}: {v['cls']} (detector), colour estimate {v['colour'] or 'unknown'}, seen at "
+        facts.append(f"DV-{v['id']:06d}: {v['cls']} (detector), colour estimate {v['colour'] or 'unknown'}, seen at "
                      + ", ".join(f"{c.name(s['cam'])} {c.clock(s['t0'])}" for s in v["sightings"])
                      + (f"; stored description: {d.get('summary')}" if d.get("summary") else ""))
         for s in sorted(v["sightings"], key=lambda s: -len(s.get("crop") or ""))[:2]:
             if s.get("crop"):
-                pics.append({"rel": s["crop"], "label": f"vehicle V{v['id']} at {c.name(s['cam'])}, {c.clock(s['t0'])}"})
+                pics.append({"rel": s["crop"], "label": f"vehicle DV-{v['id']:06d} at {c.name(s['cam'])}, {c.clock(s['t0'])}"})
     for i, p in enumerate(pics, 1):
         p["id"] = f"P{i}"
     cards = [vehicle_card(c, r["v"], r["trip"], r["s"]) for r in rows]
