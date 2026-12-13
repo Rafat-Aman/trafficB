@@ -108,10 +108,10 @@ CREATE TABLE IF NOT EXISTS vehicles (
 );
 CREATE INDEX IF NOT EXISTS ix_vehicle_owner ON vehicles(owner_id);
 -- Google accounts an administrator invited from the accounts page (surveillance/access_policy.py merges them with the
--- server's own lists, which win). Administrators are never invited here: they are set in the server's settings.
+-- server's own lists, which win).
 CREATE TABLE IF NOT EXISTS site_invites (
     email TEXT PRIMARY KEY,         -- lower case
-    role TEXT NOT NULL CHECK (role IN ('controller', 'driver')),
+    role TEXT NOT NULL CHECK (role IN ('admin', 'controller', 'driver')),
     name TEXT DEFAULT '',
     added_by INTEGER,               -- not a foreign key: who let whom in has to outlive the account
     added_by_name TEXT DEFAULT '',
@@ -312,6 +312,19 @@ class Store:
                 self.db.execute("UPDATE tracklets SET embed_model=? WHERE embed IS NOT NULL",
                                 (MOBILENET_TAG,))
             self.db.commit()
+            # site_invites from before administrators could be invited: its CHECK refuses 'admin'. SQLite cannot
+            # change a CHECK in place, so the table is rebuilt with its rows, in one transaction.
+            inv_sql = self.db.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='site_invites'").fetchone()
+            if inv_sql and "'admin'" not in inv_sql[0]:
+                create = SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS site_invites"):]
+                create = create[:create.index(");") + 2].replace("site_invites", "site_invites_new", 1)
+                self.db.executescript(
+                    "BEGIN;" + create +
+                    "INSERT INTO site_invites_new (email, role, name, added_by, added_by_name, added_at)"
+                    " SELECT email, role, name, added_by, added_by_name, added_at FROM site_invites;"
+                    "DROP TABLE site_invites;"
+                    "ALTER TABLE site_invites_new RENAME TO site_invites;"
+                    "COMMIT;")
         ensure_disputes_schema(self)  # drivers' disputes of citations
         ensure_impact_schema(self)    # time-of-day baseline, event impacts, fitted weights: no-op once they exist
 

@@ -20,11 +20,12 @@ Roles are decided by the address, not by the database: a listed address always h
 that held another role is corrected at start-up and the correction is written to the audit log), and nobody can
 change it from the accounts page.
 
-Invitations: an administrator can also let traffic police and drivers in from the accounts page, by Google address
-only (no username, no password). Those addresses live in the database (`site_invites`, managed by server.py) and are
-merged in here: an invited address is pinned to its invited role exactly like a listed one. The server's own lists
-stay authoritative: an address they name keeps their role, whatever the invitation says, and cannot be invited,
-changed or removed from the page. Administrators are never invited: they are set in the server's settings.
+Invitations: an administrator can also let administrators, traffic police and drivers in from the accounts page, by
+Google address only (no username, no password). Those addresses live in the database (`site_invites`, managed by
+server.py) and are merged in here: an invited address is pinned to its invited role exactly like a listed one. The
+server's own lists stay authoritative: an address they name keeps their role, whatever the invitation says, and
+cannot be invited, changed or removed from the page. An administrator cannot change or withdraw their own
+invitation, so nobody locks themselves out from the page.
 """
 
 import os
@@ -36,7 +37,7 @@ ALL_METHODS = ("password", "otp", "google")
 WILDCARD = "*"
 REFUSED = "This site is invite-only for now"
 METHOD_OFF = "This sign-in method is turned off"
-INVITE_ROLES = (CONTROLLER, DRIVER)
+INVITE_ROLES = (ADMIN, CONTROLLER, DRIVER)
 
 # Where invitations are read from: a function returning the Store whose `site_invites` count (server.py sets it, so a
 # test that swaps the server's store is obeyed). None: no invitations at all.

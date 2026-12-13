@@ -2273,8 +2273,9 @@
             <td class="small">${i.source === "server" ? `<span class="muted" title="SITE_ADMIN_EMAILS / SITE_POLICE_EMAILS / SITE_DRIVER_EMAILS in the server's settings file">${lockIc} Server settings</span>`
               : `${esc(i.added_by_name || "")}<div class="muted">${esc(fmt(i.added_at))}</div>`}</td>
             <td class="small">${acctState(i.account)}</td>
-            <td>${i.source === "site" ? `<button class="btn small danger" type="button" data-uninvite="${esc(i.email)}">Remove</button>`
-              : '<span class="small muted">Change it on the server</span>'}</td></tr>`).join("")
+            <td>${i.source !== "site" ? '<span class="small muted">Change it on the server</span>'
+              : i.account && i.account.id === state.me.user_id ? '<span class="small muted">You</span>'
+              : `<button class="btn small danger" type="button" data-uninvite="${esc(i.email)}">Remove</button>`}</td></tr>`).join("")
           || '<tr><td colspan="5" class="muted small">Nobody yet.</td></tr>';
         body.innerHTML = `<div class="card invites">
           <div class="card-head"><h2>Who can sign in with Google</h2><span class="spacer"></span>
@@ -2284,7 +2285,8 @@
           ${inv.google ? "" : '<p class="small warn-text">Google sign-in is not set up on this server (GOOGLE_CLIENT_ID), so an invitation cannot be used yet.</p>'}
           <form class="invite-form" id="inv-form" novalidate>
             <label class="field">Google address<input id="inv-email" type="email" required placeholder="name@gmail.com…" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
-            <label class="field">Role<select id="inv-role"><option value="controller">Traffic police</option><option value="driver">Driver</option></select></label>
+            <label class="field">Role<select id="inv-role">${["controller", "driver", "admin"].filter((k) => (inv.roles || ["controller", "driver"]).includes(k))
+              .map((k) => `<option value="${esc(k)}">${esc(ROLE_NAME[k] || k)}</option>`).join("")}</select></label>
             <label class="field">Name<input id="inv-name" placeholder="optional" autocomplete="off"></label>
             <button class="btn primary" type="submit" id="inv-add">Add</button>
           </form>
@@ -2321,9 +2323,11 @@
           e.preventDefault();
           const email = $("#inv-email").value.trim();
           if (!email) { $("#inv-email").focus(); return; }
+          const role = $("#inv-role").value;
+          if (role === "admin" && !(await confirmBox(`Make <b>${esc(email)}</b> an administrator? They can add and remove accounts, other administrators included, change settings and see every record.`, "Make administrator"))) return;
           $("#inv-add").disabled = true;
           try {
-            const out = await api("/api/invites", { method: "POST", body: { email, role: $("#inv-role").value, name: $("#inv-name").value } });
+            const out = await api("/api/invites", { method: "POST", body: { email, role, name: $("#inv-name").value } });
             toast(`${esc(out.email)} can now sign in with Google as ${esc(ROLE_NAME[out.role] || out.role)}`, "ok", null, 4000);
             render();
           } catch (err) { fail(err); $("#inv-add").disabled = false; }
