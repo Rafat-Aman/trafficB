@@ -781,16 +781,21 @@ def do_list(c, plan):
         cond.append(f"that stood still {max(STANDING_S, plan.get('min_seconds') or 0):.0f} s or more")
     if plan.get("appearance") and c.descriptions:
         cond.append("whose stored description mentions " + " or ".join(f"'{w}'" for w in plan["appearance"]))
-    order = {"fastest": "the fastest", "slowest": "the slowest", "longest": "the longest", "shortest": "the shortest",
-             "score": "the best matches"}.get(sort_key(plan), "the first in time")
+    limit = 6 if plan.get("appearance") and not plan.get("limit") else lim
+    shown, key = min(n, limit), sort_key(plan)
+    if key == "score":
+        tail = "the best match is shown" if shown == 1 else f"the {shown} best matches are shown"
+    elif key in ("fastest", "slowest", "longest", "shortest"):
+        tail = f"the {key} is shown" if shown == 1 else f"the {shown} {key} are shown"
+    else:
+        tail = "the first in time is shown" if shown == 1 else f"the first {shown} in time are shown"
     text = (f"{n} {what}{' ' + ' '.join(cond) if cond else ''}{where_text(c, plan)}{when_text(c, plan)}"
-            + (f"; shown: {order} {min(n, lim)}." if n > min(n, lim) else "; all shown." if n else "."))
+            + (f"; {tail}." if n > shown else "; all shown." if n else "."))
     if plan.get("speed_of") == "trip" or plan.get("from_camera"):
         text += " Speeds are averages over the trip between the cameras."
     if plan.get("appearance") and not c.descriptions:
         text = ("Vehicle descriptions have not been made yet, so " + " or ".join(f"'{w}'" for w in plan["appearance"])
                 + " cannot be searched; the vehicles below match the rest of the question. " + text)
-    limit = 6 if plan.get("appearance") and not plan.get("limit") else lim
     cards = [vehicle_card(c, r["v"], r["trip"], r["s"]) for r in rows[:limit]]
     return {"mode": "computed", "value": n, "text": text}, cards
 

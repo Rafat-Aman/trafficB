@@ -243,6 +243,13 @@ class AnswerTests(Scratch):
         self.assertEqual([v["id"] for v in r["vehicles"]], [4])
         self.assertIn(CA.CAVEAT_REID, r["caveats"])
 
+    def test_the_text_counts_the_cards_shown(self):
+        r = CA.answer(self.c, "List vehicles", use_qwen=False, plan_override={"task": "list", "limit": 2, "sort": "fastest"})
+        self.assertEqual(len(r["vehicles"]), 2)
+        self.assertTrue(r["answer"]["text"].endswith("; the 2 fastest are shown."), r["answer"]["text"])
+        r = CA.answer(self.c, "List vehicles", use_qwen=False, plan_override={"task": "list", "limit": 1})
+        self.assertTrue(r["answer"]["text"].endswith("; the first in time is shown."), r["answer"]["text"])
+
     def test_journey_joins_legs_and_direct_trips(self):
         r = self.ask("How long does it take from Kuril to Kurmitola?")
         self.assertEqual(r["plan"]["task"], "journey")
@@ -412,6 +419,7 @@ class DescribeTests(Scratch):
         c = CA.load(self.view, self.extra)
         r = CA.answer(c, "Find a bus with writing on its side", use_qwen=False)
         self.assertEqual({v["id"] for v in r["vehicles"]}, {2, 3})
+        self.assertTrue(r["answer"]["text"].endswith("; all shown."), r["answer"]["text"])
 
     def test_vehicles_without_pictures_are_not_counted_as_calls(self):
         for vid in (1, 2):

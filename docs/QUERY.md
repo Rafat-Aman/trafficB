@@ -195,7 +195,11 @@ tokens, 11.743 CNY per million output tokens):
 | look ("why": 8 pictures and the facts) | 4,219 / 270 | 6.8 s | about 0.009 CNY |
 | descriptions (once; 6 vehicles a call, 2 crops each) | about 1,170 / 695 a call | about 8 s a call | about 0.01 CNY a call |
 
-So a question costs a fraction of a US cent. The 465 description calls for the whole corridor cost a few CNY.
+So a question costs a fraction of a US cent. Describing the whole corridor took about 590 calls over four runs,
+599,378 tokens in and 366,565 out: about 5.2 CNY (under US$1), once. 2,786 of the 2,809 vehicles have a
+description. 20 have no saved picture. Alibaba's content filter refuses the pictures of 2 every time (HTTP 400
+"inappropriate content"), and Qwen leaves 1 out of its reply every time. `describe` sends only vehicles that have
+no description yet. `--batch 1` sends one vehicle a call, so a refused picture loses only its own vehicle.
 
 **Limits.** These are the measurements of one 22-minute recording set: colours are estimates, plates are OCR, and
 one vehicle number across cameras is re-identification (about 4 links in 5 right between neighbouring cameras).
